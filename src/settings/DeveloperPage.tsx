@@ -2,8 +2,8 @@
 // a bug report.
 
 import { Clipboard, View } from "nsh";
-import { Nex } from "nex-native";
 import { versionInfo } from "../state/commands";
+import { appVersion } from "../state/updates";
 import { setSetting, settings } from "../state/settings";
 import { showToast } from "../state/toasts";
 import { Button, Card, Row, Section, Switch, Value } from "../ui";
@@ -17,7 +17,7 @@ export function DeveloperPage() {
     <View testID="page-developer">
       <Section title="Nex">
         <Card>
-          <Row first label="Version" control={<Value text={Nex.version()} />} />
+          <Row first label="Version" control={<Value text={appVersion()} />} />
           <Row label="Terminal engine" control={<Value text="libghostty-vt 1.0.1" />} />
           <Row label="Version info" control={<Button label="Copy" onPress={() => void copy()} />} />
         </Card>
@@ -29,6 +29,11 @@ export function DeveloperPage() {
             label="Developer mode"
             description="Shows the Diagnostics window in the Command Palette."
             control={<Switch label="Developer mode" checked={settings().developerMode} onChange={(v) => setSetting("developerMode", v)} />}
+          />
+          <Row
+            label="Show FPS monitor"
+            description="Shows the performance and frame rate overlay."
+            control={<Switch testID="show-fps" label="Show FPS monitor" checked={settings().showFps} onChange={(v) => setSetting("showFps", v)} />}
           />
         </Card>
       </Section>

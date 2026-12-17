@@ -1,6 +1,6 @@
 [package]
 name = "nex-native"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 publish = false
 description = "Rex NSH's native side: the connection to the Rex server and the terminal view."

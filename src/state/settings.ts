@@ -19,6 +19,8 @@ export type ProgramFill = "off" | "automatic" | "always";
 export type FadeInactive = "off" | "surface" | "content" | "surfaceAndContent";
 export type CursorStyle = "block" | "bar" | "underline";
 export type CursorBlink = "off" | "slow" | "normal" | "fast";
+export type BoldBrightColors = "off" | "ansi" | "always";
+export type OptionAsAlt = "auto" | "alt" | "special";
 export type SelectionColor = "theme" | "cellForeground" | "cellBackground";
 export type LinkHandling = "askFirst" | "alwaysOpen" | "neverOpen";
 export type ToastPosition = "topLeft" | "topCenter" | "topRight" | "bottomLeft" | "bottomCenter" | "bottomRight";
@@ -96,12 +98,17 @@ export interface Settings {
   // Terminal ▸ Colors
   improveContrast: boolean;
   forceThemePalette: boolean;
+  boldBrightColors: BoldBrightColors;
   // Terminal ▸ Cursor
   cursorStyle: CursorStyle;
   cursorBlink: CursorBlink;
+  cursorThickness: number;
+  cursorRounded: boolean;
+  cursorSmoothMovement: boolean;
   forceCursorStyle: boolean;
   // Terminal ▸ Keyboard
   showKeySequenceHints: boolean;
+  optionAsAlt: OptionAsAlt;
   // Terminal ▸ Scrolling / selection / links
   smoothScrolling: boolean;
   copyOnSelect: boolean;
@@ -132,6 +139,7 @@ export interface Settings {
   commandSound: Sound;
   // Developer
   developerMode: boolean;
+  showFps: boolean;
   terminalAnchoring: "top" | "bottom";
   /** Servers configured under Settings ▸ Remote Hosts. */
   remoteHosts: RemoteHost[];
@@ -218,11 +226,16 @@ export const defaultSettings: Settings = {
   fallbackFonts: [],
   improveContrast: true,
   forceThemePalette: false,
+  boldBrightColors: "off",
   cursorStyle: "block",
   cursorBlink: "normal",
+  cursorThickness: 2,
+  cursorRounded: false,
+  cursorSmoothMovement: true,
   forceCursorStyle: false,
   showKeySequenceHints: true,
-  smoothScrolling: false,
+  optionAsAlt: "auto",
+  smoothScrolling: true,
   copyOnSelect: false,
   animateCopy: true,
   selectionForeground: "theme",
@@ -251,6 +264,7 @@ export const defaultSettings: Settings = {
   commandMinSeconds: 10,
   commandSound: "ready",
   developerMode: false,
+  showFps: false,
   terminalAnchoring: "top",
   remoteHosts: [],
   shortcuts: {},

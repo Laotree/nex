@@ -105,6 +105,7 @@ jobs:
         run: |
           version="$(node -p "require('./nsh.json').version")"
           [ "$GITHUB_REF_TYPE" != tag ] || version="${GITHUB_REF_NAME#v}"
+          export NEX_VERSION="$version"
           IFS=. read -r major minor patch <<< "${version%%[-+]*}"
           args=(--build "$(( major * 10000 + minor * 100 + patch ))" --app-version "$version")
           out="$RUNNER_TEMP/out"

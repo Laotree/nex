@@ -75,6 +75,25 @@ pub struct NexTerminalProps {
     /// The cursor blinks while the terminal has the keyboard.
     #[prop(default = true)]
     pub cursor_blink: Prop<bool>,
+    /// Blink interval in milliseconds (default 600; 0 disables blinking).
+    #[prop(default = 600.0)]
+    pub cursor_blink_ms: Prop<f64>,
+    /// Bar width, underline height and hollow outline thickness, in points (1–6, default 2).
+    #[prop(default = 2.0)]
+    pub cursor_thickness: Prop<f64>,
+    /// Draw the cursor with rounded corners (default off).
+    #[prop(default = false)]
+    pub cursor_rounded: Prop<bool>,
+    /// Ignore program DECSCUSR requests to change cursor shape (default off).
+    #[prop(default = false)]
+    pub force_cursor_style: Prop<bool>,
+    /// How macOS Option behaves on printable keys: `"auto"` (Alt on U.S.
+    /// layouts, special keys elsewhere), `"alt"` or `"special"`.
+    pub option_as_alt: Prop<Option<SharedString>>,
+    /// Smooth sub-line vertical offset when scrolling scrollback with a
+    /// trackpad or wheel (default on).
+    #[prop(default = true)]
+    pub smooth_scrolling: Prop<bool>,
     /// How long the cursor takes to glide to a new cell, in milliseconds
     /// (a spring's response); 0 (the default): it jumps. With less motion
     /// asked of the system it jumps too.
@@ -290,6 +309,8 @@ struct View_ {
     sink_latest: Rc<RefCell<String>>,
     composing: Rc<Cell<bool>>,
     wheel_acc: Rc<Cell<f32>>,
+    scroll_sub_y: Signal<f32>,
+    smooth_scrolling: Memo<bool>,
     last_cell: Rc<Cell<(u16, u16)>>,
     report_focus: Memo<bool>,
     pane_drag_modifier: Memo<Option<SharedString>>,
@@ -340,8 +361,10 @@ impl View_ {
     fn send(&self, data: &[u8]) {
         let t = self.term();
         // Typing ends a scrollback view.
-        if t.emu.borrow().display_offset() != 0 {
+        if t.emu.borrow().display_offset() != 0 || self.scroll_sub_y.get_untracked() != 0.0 {
             t.emu.borrow_mut().scroll(ScrollViewport::Bottom);
+            self.wheel_acc.set(0.0);
+            self.scroll_sub_y.set(0.0);
             invalidate(t.id, false);
             self.cx.emit(NexTerminalEvent::Scrolled(0.0));
         }
@@ -408,12 +431,17 @@ impl View_ {
     }
 
     fn scroll(&self, scroll: ScrollViewport) {
+        let reset_sub = !matches!(scroll, ScrollViewport::Delta(_));
         let t = self.term();
         let offset = {
             let mut emu = t.emu.borrow_mut();
             emu.scroll(scroll);
             emu.display_offset()
         };
+        if reset_sub || offset == 0 {
+            self.wheel_acc.set(0.0);
+            self.scroll_sub_y.set(0.0);
+        }
         invalidate(t.id, false);
         self.cx.emit(NexTerminalEvent::Scrolled(offset as f64));
     }
@@ -689,13 +717,15 @@ impl View_ {
         };
         let acc = self.wheel_acc.get() + lines;
         let whole = acc.trunc();
-        self.wheel_acc.set(acc - whole);
+        let rem = acc - whole;
+        self.wheel_acc.set(rem);
         let n = whole as i32;
-        if n == 0 {
-            return;
-        }
         let t = self.term();
         if self.tracking() && !e.modifiers.shift {
+            self.scroll_sub_y.set(0.0);
+            if n == 0 {
+                return;
+            }
             // Positive y scrolls toward the top: wheel up is button four.
             let button = if n > 0 { mouse::Button::Four } else { mouse::Button::Five };
             for _ in 0..n.unsigned_abs().min(10) {
@@ -708,6 +738,10 @@ impl View_ {
             (emu.alt_screen(), emu.mode(Mode::ALT_SCROLL))
         };
         if alt && alt_scroll && !e.modifiers.shift {
+            self.scroll_sub_y.set(0.0);
+            if n == 0 {
+                return;
+            }
             let b = Binding {
                 key: if n > 0 { gkey::Key::ArrowUp } else { gkey::Key::ArrowDown },
                 mods: Mods::empty(),
@@ -718,7 +752,23 @@ impl View_ {
             }
             return;
         }
-        self.scroll(ScrollViewport::Delta(-(n as isize)));
+        if n != 0 {
+            self.scroll(ScrollViewport::Delta(-(n as isize)));
+        }
+        if !alt && self.smooth_scrolling.get_untracked() {
+            let (offset, history, _) = t.scroll.get_untracked();
+            if history == 0 || (offset == 0 && rem <= 0.0) || (offset >= history && rem >= 0.0) {
+                self.wheel_acc.set(0.0);
+                self.scroll_sub_y.set(0.0);
+            } else {
+                // Positive `rem` means scrolling up toward older history:
+                // shift content slightly down until the next whole row steps in.
+                let px_off = (rem * m.line_h).clamp(-m.line_h * 0.5, m.line_h * 0.5);
+                self.scroll_sub_y.set(px_off);
+            }
+        } else if self.scroll_sub_y.get_untracked() != 0.0 {
+            self.scroll_sub_y.set(0.0);
+        }
     }
 
     fn link_at(&self, col: u16, row: u16) -> Option<String> {
@@ -1083,6 +1133,7 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
     let report_focus = computed(move || props.report_focus.get());
     let pane_drag_modifier = computed(move || props.pane_drag_modifier.get());
     let open_links = computed(move || props.open_links.get());
+    let smooth_scrolling = computed(move || props.smooth_scrolling.get());
 
     let v = View_ {
         pane: Rc::new(Cell::new(props.pane.get_untracked() as PaneId)),
@@ -1101,6 +1152,8 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
         sink_latest: Rc::new(RefCell::new(String::new())),
         composing: Rc::new(Cell::new(false)),
         wheel_acc: Rc::new(Cell::new(0.0)),
+        scroll_sub_y: signal(0.0),
+        smooth_scrolling,
         last_cell: Rc::new(Cell::new((u16::MAX, u16::MAX))),
         report_focus,
         pane_drag_modifier,
@@ -1146,11 +1199,17 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
     {
         let v = v.clone();
         effect(move || {
+            let option_mode = props.option_as_alt.get();
             if !v.focused.get() {
                 return;
             }
+            let option_as_alt = match option_mode.as_deref() {
+                Some("alt") => true,
+                Some("special") => false,
+                _ => keys::macos_us_keyboard_layout(),
+            };
             let opts = KeyOptions { when: nsh_core::keymap::When::Always, repeat: true, for_focus: true, ..Default::default() };
-            for (stroke, binding) in keys::bindings(apple_keys()) {
+            for (stroke, binding) in keys::bindings(apple_keys(), option_as_alt) {
                 let Ok(parsed) = nsh_core::keymap::Keystroke::parse_with(&stroke, apple_keys()) else { continue };
                 if parsed.reserved(os()).is_some() {
                     continue;
@@ -1197,19 +1256,21 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
         });
     }
 
-    // Cursor blink: solid while typing, toggling every 600 ms while focused.
+    // Cursor blink: solid while typing, toggling at the configured speed while focused.
     {
         let v = v.clone();
         effect(move || {
-            let blinking = v.focused.get() && props.cursor_blink.get() && props.active.get();
+            let ms = props.cursor_blink_ms.get();
+            let blinking = v.focused.get() && props.cursor_blink.get() && ms > 0.0 && props.active.get();
             v.blink_on.set(true);
             if !blinking {
                 return;
             }
+            let period = Duration::from_millis((ms as u64).max(100));
             let v = v.clone();
             spawn(async move {
                 loop {
-                    timer(Duration::from_millis(600)).await;
+                    timer(period).await;
                     v.blink_on.update(|b| *b = !*b);
                 }
             });
@@ -1325,12 +1386,21 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
         when(
             move || place.with(Option::is_some) && composition.with(Option::is_none),
             move || {
-                // The program's DECSCUSR shape wins over the setting.
-                let shape = move || match (place.with(|p| p.as_ref().map(|p| p.0.style)), props.cursor_shape.get().as_deref()) {
-                    (Some("bar"), _) | (Some("block"), Some("bar")) => "bar",
-                    (Some("underline"), _) | (Some("block"), Some("underline")) => "underline",
-                    (Some("hollow"), _) => "hollow",
-                    _ => "block",
+                // The program's DECSCUSR shape wins over the setting unless Force style is on.
+                let shape = move || {
+                    if props.force_cursor_style.get() {
+                        return match props.cursor_shape.get().as_deref() {
+                            Some("bar") => "bar",
+                            Some("underline") => "underline",
+                            _ => "block",
+                        };
+                    }
+                    match (place.with(|p| p.as_ref().map(|p| p.0.style)), props.cursor_shape.get().as_deref()) {
+                        (Some("bar"), _) | (Some("block"), Some("bar")) => "bar",
+                        (Some("underline"), _) | (Some("block"), Some("underline")) => "underline",
+                        (Some("hollow"), _) => "hollow",
+                        _ => "block",
+                    }
                 };
                 let has_focus = move || focused.get() && props.active.get();
                 let width = move || m.get().cell_w * if place.with(|p| p.as_ref().is_some_and(|p| p.2)) { 2.0 } else { 1.0 };
@@ -1341,20 +1411,39 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
                         return Painter::new();
                     }
                     let color = draw::hsla(c.color.unwrap_or_else(|| theme.get().palette.cursor.into()), 1.0);
+                    let thickness = (props.cursor_thickness.get() as f32).clamp(1.0, 6.0);
+                    let rounded = props.cursor_rounded.get();
+                    let block_r = if rounded { (w.min(h) * 0.25).min(3.0) } else { 0.0 };
+                    let bar_r = if rounded { thickness * 0.5 } else { 0.0 };
                     let outline = |p: Painter| {
-                        p.stroke_color(color)
-                            .line_width(px(1.0))
-                            .stroke_rect(Bounds::new(point(px(0.5), px(0.5)), size(px(w - 1.0), px(h - 1.0))))
+                        let lw = thickness.min(2.0);
+                        let inset = lw * 0.5;
+                        let rect = Bounds::new(point(px(inset), px(inset)), size(px((w - lw).max(1.0)), px((h - lw).max(1.0))));
+                        if block_r > 0.0 {
+                            p.stroke_color(color).line_width(px(lw)).begin_path().round_rect(rect, px(block_r)).stroke()
+                        } else {
+                            p.stroke_color(color).line_width(px(lw)).stroke_rect(rect)
+                        }
+                    };
+                    let fill_box = |p: Painter, x: f32, y: f32, bw: f32, bh: f32, r: f32| {
+                        if r > 0.0 {
+                            p.fill_color(color)
+                                .begin_path()
+                                .round_rect(Bounds::new(point(px(x), px(y)), size(px(bw), px(bh))), px(r))
+                                .fill()
+                        } else {
+                            p.fill_color(color).fill_rect(px(x), px(y), px(bw), px(bh))
+                        }
                     };
                     let p = Painter::new();
                     if !has_focus() {
                         return outline(p);
                     }
                     match shape() {
-                        "bar" => p.fill_color(color).fill_rect(px(0.0), px(0.0), px(2.0), px(h)),
-                        "underline" => p.fill_color(color).fill_rect(px(0.0), px(h - 2.0), px(w), px(2.0)),
+                        "bar" => fill_box(p, 0.0, 0.0, thickness.min(w), h, bar_r),
+                        "underline" => fill_box(p, 0.0, (h - thickness).max(0.0), w, thickness.min(h), bar_r),
                         "hollow" => outline(p),
-                        _ => p.fill_color(color).fill_rect(px(0.0), px(0.0), px(w), px(h)),
+                        _ => fill_box(p, 0.0, 0.0, w, h, block_r),
                     }
                 })
                 .absolute()
@@ -1536,8 +1625,17 @@ pub fn NexTerminal(props: NexTerminalProps, cx: Scope<NexTerminalEvent>) -> impl
                 .top(move || Length::from(px(v.pad.get().1)))
                 .right(move || Length::from(px(v.pad.get().0)))
                 .bottom(move || Length::from(px(v.pad.get().1)))
+                .overflow_hidden()
                 .pointer_events(PointerEvents::None)
-                .child(rows_view),
+                .child(
+                    view()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .top(move || Length::from(px(v.scroll_sub_y.get())))
+                        .child(rows_view),
+                ),
         )
         .child(composition_view)
         .child(cursor_view)

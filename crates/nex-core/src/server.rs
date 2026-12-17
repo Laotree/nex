@@ -30,7 +30,10 @@ use crate::osc::{Osc, OscScanner};
 use crate::paths::{self, Endpoint};
 use crate::proto::*;
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = match option_env!("NEX_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 /// How the server starts.
 #[derive(Debug, Clone)]

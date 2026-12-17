@@ -37,7 +37,13 @@ export const activeTheme = computed<TerminalTheme>(() => {
   );
 });
 
-export const terminalTheme = computed(() => terminalThemeJson(activeTheme(), { improveContrast: settings().improveContrast }));
+export const terminalTheme = computed(() =>
+  terminalThemeJson(activeTheme(), {
+    improveContrast: settings().improveContrast,
+    forceThemePalette: settings().forceThemePalette,
+    boldBrightColors: settings().boldBrightColors,
+  }),
+);
 
 /** Applies the color scheme and the chrome tint (call once, in the app root). */
 export function applyAppearance() {

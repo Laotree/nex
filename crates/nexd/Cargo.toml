@@ -1,6 +1,6 @@
 [package]
 name = "nexd"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 publish = false
 description = "The Rex NSH server: keeps sessions and their programs running while clients come and go."

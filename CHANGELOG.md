@@ -3,6 +3,11 @@
 ## Unreleased
 
 - Settings ▸ Remote Hosts configures servers with an address, name and icon, and revokes them after a confirmation. The list is kept in settings.
+- Opening Settings (⌘, / Ctrl+, menu item, or sidebar button) or Diagnostics while already open brings the existing window to the front and focuses it, keeping the current Settings page.
+- Settings ▸ Developer and copied version info now show the packaged app's version (`shellInfo().version`) rather than the crate's `Cargo.toml` version; release builds pass `NEX_VERSION` to Rust crates as well.
+- Settings ▸ Terminal's font picker now enumerates all system-installed monospaced fonts (CoreText on macOS, GDI on Windows, `fc-list` on Linux) with a Monospaced / All Fonts filter.
+- Settings ▸ Terminal adds live support for Force theme palette for text, Bold text uses bright colors (Off / Standard ANSI / Always), segmented Cursor style (Block / Bar / Underline), Blink speed (Off / Slow / Normal / Fast), Adjust thickness, Rounded corners, Smooth movement, Force style, macOS Option key (Automatic / Alt / Special characters), and Smooth scrolling.
+- Settings ▸ Developer adds a Show FPS monitor switch (and Toggle FPS Monitor in the Command Palette), and macOS Liquid Glass background translucency is tightened to match Rex's denser frosted chrome.
 - The terminal's cursor glides to its next cell instead of jumping. Settings ▸ Interface ▸ Animation sets how fast, and Off turns it off, as does the system's reduced motion.
 - Settings ▸ Plugins installs plugins with one press (DiffDeck, Linear, Jira, Homemade), with a page for each plugin's options, API key (kept in the macOS Keychain) and shortcuts. It also updates, turns off and uninstalls them. No terminal or `init.lua` needed.
 - Plugins and Developer have their own icon colors in Settings, and the pane header's buttons match Rex's size and spacing.

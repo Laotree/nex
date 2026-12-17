@@ -8,8 +8,35 @@
 import { computed, platform, Text, View } from "nsh";
 import { Nex } from "nex-native";
 import { terminalTheme } from "../state/appearance";
-import { BASE_LINE, setSetting, settings, type CursorBlink, type CursorStyle, type LinkHandling } from "../state/settings";
-import { Button, Card, ControlStrip, DisclosureRow, FontPicker, IconButton, PopupSelect, Row, Section, Stepper, StripCell, Switch, TERMINAL_FONT, TextField, terminalFamilies } from "../ui";
+import {
+  BASE_LINE,
+  setSetting,
+  settings,
+  type BoldBrightColors,
+  type CursorBlink,
+  type CursorStyle,
+  type LinkHandling,
+  type OptionAsAlt,
+} from "../state/settings";
+import {
+  Button,
+  Card,
+  ControlStrip,
+  DisclosureRow,
+  FontPicker,
+  IconButton,
+  PopupSelect,
+  Row,
+  Section,
+  Segmented,
+  Slider,
+  Stepper,
+  StripCell,
+  Switch,
+  TERMINAL_FONT,
+  TextField,
+  terminalFamilies,
+} from "../ui";
 import { addCustomShell, removeCustomShell, shellChoices, shellsChoosable, updateCustomShell } from "../state/shell";
 import type { CustomShell } from "../state/settings";
 import { goTo } from "./SettingsWindow";
@@ -17,9 +44,8 @@ import { goTo } from "./SettingsWindow";
 /** The family the terminal draws with when none is set: the bundled one. */
 const DEFAULT_FAMILY = TERMINAL_FONT;
 
-/** Monospaced families offered by Choose…; any other installed family can
- * be typed into its search field. */
-const FAMILIES = (
+/** Monospaced families offered when system enumeration returns nothing. */
+const FALLBACK_MONO_FAMILIES = (
   platform.os === "macos"
     ? ["Andale Mono", "Courier New", "Menlo", "Monaco", "SF Mono", "JetBrains Mono", "Fira Code", "Hack", "IBM Plex Mono", "Iosevka", "Source Code Pro"]
     : platform.os === "windows"
@@ -42,6 +68,16 @@ const installedFamilies = computed<string[]>(() => {
     return Nex.fontFamilies();
   } catch {
     return [];
+  }
+});
+
+/** The monospaced families installed here, read once when first asked for. */
+const installedMonospacedFamilies = computed<string[]>(() => {
+  try {
+    const list = Nex.monospacedFontFamilies();
+    return list.length > 0 ? list : FALLBACK_MONO_FAMILIES;
+  } catch {
+    return FALLBACK_MONO_FAMILIES;
   }
 });
 
@@ -110,7 +146,11 @@ function CursorPreview() {
   const line = () => Math.round(settings().fontSize * BASE_LINE);
   const shape = () => {
     const s = settings().cursorStyle;
-    return s === "bar" ? { width: 2, height: line() } : s === "underline" ? { width: cell(), height: 2 } : { width: cell(), height: line() };
+    const thick = Math.max(1, Math.min(6, settings().cursorThickness));
+    const rounded = settings().cursorRounded;
+    if (s === "bar") return { width: thick, height: line(), borderRadius: rounded ? thick / 2 : 0 };
+    if (s === "underline") return { width: cell(), height: thick, borderRadius: rounded ? thick / 2 : 0 };
+    return { width: cell(), height: line(), borderRadius: rounded ? Math.min(3, cell() * 0.25) : 0 };
   };
   return (
     <Well>
@@ -210,7 +250,9 @@ export function TerminalPage() {
                   testID="terminal-font-choose"
                   label="Choose Terminal Font"
                   value={s().fontFamily}
-                  families={FAMILIES}
+                  families={installedMonospacedFamilies()}
+                  allFamilies={installedFamilies()}
+                  limit={150}
                   defaultLabel={`Default (${DEFAULT_FAMILY})`}
                   onChange={(v) => setSetting("fontFamily", v)}
                 />
@@ -239,7 +281,35 @@ export function TerminalPage() {
             first
             label="Improve text contrast"
             description="Adjust unreadable text against its background."
-            control={<Switch label="Improve text contrast" checked={s().improveContrast} onChange={(v) => setSetting("improveContrast", v)} />}
+            control={<Switch testID="improve-contrast" label="Improve text contrast" checked={s().improveContrast} onChange={(v) => setSetting("improveContrast", v)} />}
+          />
+          <Row
+            label="Force theme palette for text"
+            description="Map text colors to the nearest theme color."
+            control={
+              <Switch
+                testID="force-theme-palette"
+                label="Force theme palette for text"
+                checked={s().forceThemePalette}
+                onChange={(v) => setSetting("forceThemePalette", v)}
+              />
+            }
+          />
+          <Row
+            label="Bold text uses bright colors"
+            control={
+              <PopupSelect
+                testID="bold-bright-colors"
+                label="Bold text uses bright colors"
+                value={s().boldBrightColors}
+                options={[
+                  { value: "off" as BoldBrightColors, label: "Off" },
+                  { value: "ansi" as BoldBrightColors, label: "Standard ANSI" },
+                  { value: "always" as BoldBrightColors, label: "Always" },
+                ]}
+                onChange={(v) => setSetting("boldBrightColors", v)}
+              />
+            }
           />
         </Card>
       </Section>
@@ -250,31 +320,105 @@ export function TerminalPage() {
             first
             label="Cursor style"
             control={
-              <PopupSelect
+              <Segmented
+                testID="cursor-style"
                 label="Cursor style"
                 value={s().cursorStyle}
                 options={[
-                  { value: "block" as CursorStyle, label: "Block" },
-                  { value: "bar" as CursorStyle, label: "Bar" },
-                  { value: "underline" as CursorStyle, label: "Underline" },
+                  { value: "block" as CursorStyle, label: "Block", icon: "cursorBlock" },
+                  { value: "bar" as CursorStyle, label: "Bar", icon: "cursorBar" },
+                  { value: "underline" as CursorStyle, label: "Underline", icon: "cursorUnderline" },
                 ]}
                 onChange={(v) => setSetting("cursorStyle", v)}
               />
             }
           />
           <Row
-            label="Blink"
+            label="Blink speed"
             control={
               <PopupSelect
-                label="Blink"
-                value={s().cursorBlink === "off" ? "off" : "normal"}
+                testID="cursor-blink"
+                label="Blink speed"
+                value={s().cursorBlink}
                 options={[
                   { value: "off" as CursorBlink, label: "Off" },
-                  { value: "normal" as CursorBlink, label: "On" },
+                  { value: "slow" as CursorBlink, label: "Slow" },
+                  { value: "normal" as CursorBlink, label: "Normal" },
+                  { value: "fast" as CursorBlink, label: "Fast" },
                 ]}
                 onChange={(v) => setSetting("cursorBlink", v)}
               />
             }
+          />
+          <Row
+            label="Adjust thickness"
+            control={
+              <View class="flex-row items-center gap-3">
+                <Slider
+                  testID="cursor-thickness"
+                  label="Adjust thickness"
+                  width={150}
+                  min={1}
+                  max={6}
+                  step={1}
+                  value={s().cursorThickness}
+                  onChange={(v) => setSetting("cursorThickness", Math.round(v))}
+                />
+                <Text class="text-[13px] text-fg-muted w-8 text-right">{`${s().cursorThickness}px`}</Text>
+              </View>
+            }
+          />
+          <Row
+            label="Rounded corners"
+            control={<Switch testID="cursor-rounded" label="Rounded corners" checked={s().cursorRounded} onChange={(v) => setSetting("cursorRounded", v)} />}
+          />
+          <Row
+            label="Smooth movement"
+            control={
+              <Switch
+                testID="cursor-smooth-movement"
+                label="Smooth movement"
+                checked={s().cursorSmoothMovement}
+                onChange={(v) => setSetting("cursorSmoothMovement", v)}
+              />
+            }
+          />
+          <Row
+            label="Force style"
+            description="Ignore program requests to change cursor shape."
+            control={<Switch testID="cursor-force-style" label="Force style" checked={s().forceCursorStyle} onChange={(v) => setSetting("forceCursorStyle", v)} />}
+          />
+        </Card>
+      </Section>
+      <If when={platform.os === "macos"}>
+        <Section title="Keyboard" footnote="Automatic sends Alt on U.S. layouts and types special keys elsewhere.">
+          <Card>
+            <Row
+              first
+              label="Option key"
+              control={
+                <PopupSelect
+                  testID="option-as-alt"
+                  label="Option key"
+                  value={s().optionAsAlt}
+                  options={[
+                    { value: "auto" as OptionAsAlt, label: "Automatic (by keyboard layout)" },
+                    { value: "alt" as OptionAsAlt, label: "Alt (Meta)" },
+                    { value: "special" as OptionAsAlt, label: "Special characters" },
+                  ]}
+                  onChange={(v) => setSetting("optionAsAlt", v)}
+                />
+              }
+            />
+          </Card>
+        </Section>
+      </If>
+      <Section title="Scrolling" footnote="Move through terminal history smoothly with a trackpad or Magic Mouse. Programs that handle scrolling themselves still scroll by line.">
+        <Card>
+          <Row
+            first
+            label="Smooth scrolling"
+            control={<Switch testID="smooth-scrolling" label="Smooth scrolling" checked={s().smoothScrolling} onChange={(v) => setSetting("smoothScrolling", v)} />}
           />
         </Card>
       </Section>

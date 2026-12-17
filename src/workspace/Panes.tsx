@@ -268,7 +268,13 @@ function PaneCard(props: {
         paddingY={settings().paddingY}
         cursorShape={settings().cursorStyle}
         cursorBlink={blinkPeriod(settings().cursorBlink) > 0}
-        cursorGlide={duration(motion.cursor)}
+        cursorBlinkMs={blinkPeriod(settings().cursorBlink)}
+        cursorThickness={settings().cursorThickness}
+        cursorRounded={settings().cursorRounded}
+        forceCursorStyle={settings().forceCursorStyle}
+        cursorGlide={settings().cursorSmoothMovement ? duration(motion.cursor) : 0}
+        optionAsAlt={settings().optionAsAlt}
+        smoothScrolling={settings().smoothScrolling}
         active={focused()}
         dim={dim()}
         backgroundOpacity={glassOn() ? 0 : 1}

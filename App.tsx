@@ -3,7 +3,7 @@
 // runs). Closing the window detaches; programs keep running in `nexd`.
 
 import { startShellSync } from "./src/state/shell";
-import { cleanup, computed, effect, keymap, mount, platform, signal, untracked, View } from "nsh";
+import { cleanup, computed, effect, keymap, mount, platform, setFpsEnabled, signal, untracked, View } from "nsh";
 import { Nex } from "nex-native";
 import { Application, Window, type WindowRef } from "nsh/desktop";
 import { currentSession, currentSessionId, modelReceived, reconcileSession, sessions, startRex, status, tabOfPane } from "./src/nex/client";
@@ -293,6 +293,7 @@ function App() {
   void loadCustomThemes();
   followOmarchyTheme();
   applyAppearance();
+  effect(() => setFpsEnabled(settings().showFps));
   bindShortcuts();
   startNotifications(showPane);
   startRex();

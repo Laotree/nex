@@ -336,7 +336,7 @@ export function SessionSidebar() {
         </View>
       </Scroll>
       <View class="h-10 flex-row items-center px-2 gap-0.5">
-        <IconButton variant="toolbar" icon="gear" testID="sidebar-settings" label={hint("app.settings")} onPress={() => openSettings("general")} />
+        <IconButton variant="toolbar" icon="gear" testID="sidebar-settings" label={hint("app.settings")} onPress={() => openSettings()} />
         <View class="flex-1" />
         <IconButton variant="toolbar" icon="stackPlus" testID="sidebar-new-session" label={hint("session.new")} onPress={() => void A.newSession()} />
       </View>

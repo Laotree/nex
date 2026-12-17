@@ -3,15 +3,16 @@
 // macOS (⌘); elsewhere ⌘ becomes Ctrl+Shift, as terminals do, so Ctrl
 // with a letter (Ctrl+K, Ctrl+D, Ctrl+R) always reaches the program.
 
-import { computed, platform } from "nsh";
+import { computed, platform, untracked } from "nsh";
 import { Clipboard, keymap } from "nsh";
+import { Window } from "nsh/desktop";
 import * as A from "../nex/actions";
 import { currentSession, currentSessionId, currentTab, focusedPaneId, paneInfo, sessions, tabOfPane } from "../nex/client";
 import { layoutPanes } from "../nex/types";
 import { closeOverlay, diagnosticsOpen, find, hoveredPane, openPalette, overlay, settingsOpen, settingsPage, terminalRef } from "./ui";
 import { DEFAULT_FONT_SIZE, setSetting, settings, type SuperKey } from "./settings";
 import { showToast } from "./toasts";
-import { canInstallUpdate, checkForUpdates, installUpdate } from "./updates";
+import { appVersion, canInstallUpdate, checkForUpdates, installUpdate } from "./updates";
 import { requestClosePane, requestCloseSession, requestCloseTab } from "./closing";
 import { shellChoices } from "./shell";
 import { setSidebarVisible, sidebarOpen } from "../workspace/Sidebar";
@@ -82,8 +83,8 @@ export const commands: Command[] = [
   { id: "window.close", title: "Close", group: "Window", mac: ["cmd+w"], other: ["ctrl+shift+w"], palette: false, enabled: hasPane, run: () => requestClosePane(pane()!) },
   // App
   { id: "app.commandPalette", title: "Command Palette...", group: "App", mac: ["cmd+shift+p"], other: ["ctrl+shift+p"], run: () => openPalette() },
-  { id: "app.settings", title: "Settings...", group: "App", mac: ["cmd+,"], other: ["ctrl+,"], palette: true, run: () => openSettings("general") },
-  { id: "app.diagnostics", title: "Nex Diagnostics", group: "App", mac: ["cmd+shift+,"], other: ["ctrl+shift+,"], palette: true, enabled: () => settings().developerMode, run: () => diagnosticsOpen.set(true) },
+  { id: "app.settings", title: "Settings...", group: "App", mac: ["cmd+,"], other: ["ctrl+,"], palette: true, run: () => openSettings() },
+  { id: "app.diagnostics", title: "Nex Diagnostics", group: "App", mac: ["cmd+shift+,"], other: ["ctrl+shift+,"], palette: true, enabled: () => settings().developerMode, run: () => openDiagnostics() },
   { id: "app.onboarding", title: "Open Onboarding Session...", group: "App", palette: true, run: () => setSetting("onboarded", false) },
   { id: "app.copyVersion", title: "Copy Version Info", group: "App", palette: true, run: () => copyVersionInfo() },
   { id: "app.copyDebug", title: "Copy Debug Info", group: "App", palette: true, run: () => copyDebugInfo() },
@@ -189,12 +190,29 @@ export const commands: Command[] = [
   { id: "view.changeTheme", title: "Change Theme...", group: "View", palette: true, page: true, run: () => openPalette({ kind: "theme" }) },
   { id: "view.toggleInterfaceStyle", title: "Toggle Interface Style", group: "View", palette: true, keywords: "glass classic liquid", run: () => setSetting("interfaceStyle", settings().interfaceStyle === "glass" ? "classic" : "glass") },
   { id: "view.switchAppearance", title: "Switch Appearance Mode", group: "View", palette: true, run: () => setSetting("colorScheme", settings().colorScheme === "dark" ? "light" : settings().colorScheme === "light" ? "auto" : "dark") },
+  { id: "view.toggleFps", title: "Toggle FPS Monitor", group: "View", palette: true, keywords: "fps performance frame rate", run: () => setSetting("showFps", !settings().showFps) },
 ];
 
-export function openSettings(page: string) {
+export function openSettings(page?: string) {
   closeOverlay();
-  settingsPage.set(page);
+  const win = untracked(() => Window.get("settings"));
+  if (win) {
+    if (page) settingsPage.set(page);
+    win.focus();
+    return;
+  }
+  settingsPage.set(page ?? "general");
   settingsOpen.set(true);
+}
+
+export function openDiagnostics() {
+  closeOverlay();
+  const win = untracked(() => Window.get("diagnostics"));
+  if (win) {
+    win.focus();
+    return;
+  }
+  diagnosticsOpen.set(true);
 }
 
 export function openFind() {
@@ -243,7 +261,7 @@ import { Nex } from "nex-native";
 import { status } from "../nex/client";
 
 export function versionInfo(): string {
-  return [`Nex ${Nex.version()}`, "libghostty-vt 1.0.1", platform.os].join("\n");
+  return [`Nex ${appVersion()}`, "libghostty-vt 1.0.1", platform.os].join("\n");
 }
 
 async function copyVersionInfo() {

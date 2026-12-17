@@ -4,10 +4,10 @@
 // updates arrive.
 
 import { cleanup, Image, openUrl, signal, Text, View } from "nsh";
-import { Nex } from "nex-native";
 import { APP_ICONS, appIconDef } from "../state/appIcon";
 import { setSetting, settings } from "../state/settings";
 import {
+  appVersion,
   checkForUpdates,
   installedVersion,
   installUpdate,
@@ -46,7 +46,7 @@ function UpdateCard() {
     const s = st();
     switch (s.kind) {
       case "unavailable":
-        return `Nex ${Nex.version()}`;
+        return `Nex ${appVersion()}`;
       case "checking":
         return "Checking for updates…";
       case "available":
@@ -67,7 +67,7 @@ function UpdateCard() {
       case "unavailable":
         return "A development build: installed builds update themselves.";
       case "available":
-        return s.update.notes?.split("\n").find((l) => l.trim())?.replace(/^#+\s*/, "") ?? `You have ${installedVersion() ?? Nex.version()}.`;
+        return s.update.notes?.split("\n").find((l) => l.trim())?.replace(/^#+\s*/, "") ?? `You have ${installedVersion() ?? appVersion()}.`;
       case "ready":
         return s.onQuit ? "Installs when Nex quits. Sessions keep running." : "Restart to install it. Sessions keep running.";
       case "error":

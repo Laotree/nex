@@ -144,7 +144,7 @@ impl Emulator {
     fn configure(&mut self) {
         let _ = self.term.set_title_report(false);
         let _ = self.term.set_terminfo_name(Some("xterm-256color"));
-        self.term.set_xtversion(Some(format!("Nex {}", env!("CARGO_PKG_VERSION"))));
+        self.term.set_xtversion(Some(format!("Nex {}", crate::server::VERSION)));
         self.term.set_clipboard_write_policy(ghostty_vt::terminal::ClipboardWritePolicy::Allow);
         self.term.set_size_reports(true);
         let _ = self.term.set_continuation_max_bytes(64 * 1024);

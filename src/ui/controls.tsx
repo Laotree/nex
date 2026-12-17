@@ -6,9 +6,10 @@
 
 import { Text, View, type JSX } from "nsh";
 import { Input, NumberInput, Select, Slider as BaseSlider, Switch as BaseSwitch, Toggle, ToggleGroup } from "nsh/base";
+import { glassOn, translucent } from "./glass";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
-import { colorTransition, shadow } from "./tokens";
+import { color, colorTransition, selectedGlass, shadow } from "./tokens";
 
 export function Switch(props: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; testID?: string }) {
   return (
@@ -90,25 +91,35 @@ export function PopupSelect<T extends string>(props: {
 }
 
 /** A pill-shaped segmented control (Toolbar layout, Pane style, Animation). */
-export function Segmented<T extends string>(props: { value: T; options: Option<T>[]; onChange: (v: T) => void; label: string; testID?: string }) {
+export function Segmented<T extends string>(props: { value: T; options: Option<T>[]; onChange: (v: T) => void; label: string; testID?: string; fullWidth?: boolean }) {
   return (
-    <ToggleGroup accessibilityLabel={props.label} testID={props.testID} class="flex-row h-7 rounded-full bg-segment-track p-0.5 gap-0.5">
-      {props.options.map((o) => (
-        <Toggle
-          accessibilityLabel={o.label}
-          pressed={o.value === props.value}
-          onChange={() => props.onChange(o.value)}
-          class={`flex-row items-center gap-1.5 h-6 px-3 rounded-full ${o.value === props.value ? "bg-segment-selected" : "hover:bg-tab-hover"}`}
-          style={colorTransition()}
-        >
-          {o.icon ? <Icon name={o.icon} size={12} tone="foreground" /> : null}
-          {/* Half a point up: the labels are mostly lowercase, so centred
-              by their capitals their body reads low in the pill. */}
-          <Text class="text-[13px] text-foreground" style={{ transform: "translateY(-0.5px)" }}>
-            {o.label}
-          </Text>
-        </Toggle>
-      ))}
+    <ToggleGroup
+      accessibilityLabel={props.label}
+      testID={props.testID}
+      class={`flex-row h-7 rounded-full p-0.5 gap-0.5 ${glassOn() ? "border border-glass-highlight" : "bg-segment-track"} ${props.fullWidth ? "w-full" : ""}`}
+      style={glassOn() ? { backgroundColor: translucent(color("segment-track"), 0.5) } : undefined}
+    >
+      {props.options.map((o) => {
+        const active = () => o.value === props.value;
+        return (
+          <Toggle
+            accessibilityLabel={o.label}
+            pressed={active()}
+            onChange={() => props.onChange(o.value)}
+            class={`flex-row items-center justify-center gap-1.5 h-6 px-3 rounded-full ${props.fullWidth ? "flex-1" : ""} ${
+              active() ? (glassOn() ? "" : "bg-segment-selected") : glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover"
+            }`}
+            style={active() && glassOn() ? { ...colorTransition(), ...selectedGlass() } : colorTransition()}
+          >
+            {o.icon ? <Icon name={o.icon} size={12} tone="foreground" /> : null}
+            {/* Half a point up: the labels are mostly lowercase, so centred
+                by their capitals their body reads low in the pill. */}
+            <Text class="text-[13px] text-foreground" style={{ transform: "translateY(-0.5px)" }}>
+              {o.label}
+            </Text>
+          </Toggle>
+        );
+      })}
     </ToggleGroup>
   );
 }

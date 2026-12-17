@@ -262,8 +262,12 @@ export function findTheme(id: string, custom: TerminalTheme[] = []): TerminalThe
 
 /** What `NexTerminal`'s `theme` prop takes. Uses Rex's `--super-term-bg`
  * when present so the rendered terminal background matches Rex exactly. */
-export function terminalThemeJson(t: TerminalTheme, opts: { improveContrast: boolean }) {
+export function terminalThemeJson(
+  t: TerminalTheme,
+  opts: { improveContrast: boolean; forceThemePalette?: boolean; boldBrightColors?: "off" | "ansi" | "always" },
+) {
   const termBg = t.tokens?.["--super-term-bg"] ? compositeOver(t.tokens["--super-term-bg"], t.background) : t.background;
+  const boldBright = opts.boldBrightColors ?? "off";
   return {
     foreground: t.foreground,
     background: termBg,
@@ -272,7 +276,9 @@ export function terminalThemeJson(t: TerminalTheme, opts: { improveContrast: boo
     selectionBackground: t.selection,
     selectionForeground: t.selectionText,
     ansi: t.ansi,
-    boldIsBright: false,
+    boldIsBright: boldBright !== "off",
+    boldBrightColors: boldBright,
+    forceThemePalette: !!opts.forceThemePalette,
     minimumContrast: opts.improveContrast ? 1.6 : 1,
     matchBackground: t.appearance === "dark" ? "#5c4f12" : "#fde68a",
     currentMatchBackground: "#f4d722",

@@ -11,7 +11,7 @@
 use nsh_core::JsonValue;
 use nex_core::emu::ghostty_vt::render::{CellIteration, CellIterator, CursorVisualStyle, Dirty, RenderState, RowIterator};
 use nex_core::emu::ghostty_vt::screen::{CellContentTag, CellWide};
-use nex_core::emu::ghostty_vt::style::{Id as StyleId, RgbColor, Style, Underline};
+use nex_core::emu::ghostty_vt::style::{Id as StyleId, PaletteIndex, RgbColor, Style, StyleColor, Underline};
 use nex_core::emu::ghostty_vt::Terminal;
 use nex_core::emu::Palette;
 
@@ -43,6 +43,16 @@ pub fn hex(s: &str) -> Option<Rgb> {
     Some(Rgb { r: (v >> 16) as u8, g: (v >> 8) as u8, b: v as u8 })
 }
 
+/// Whether bold text promotes standard ANSI colours (0–7) to their bright
+/// counterparts (8–15), or brightens any bold text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BoldBright {
+    #[default]
+    Off,
+    Ansi,
+    Always,
+}
+
 /// Colours the view draws with besides the program's.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Theme {
@@ -54,6 +64,10 @@ pub struct Theme {
     pub current_match_bg: Rgb,
     pub match_fg: Rgb,
     pub minimum_contrast: f32,
+    /// Map non-default text colours to the nearest colour in the theme's palette.
+    pub force_palette: bool,
+    /// Whether bold text uses bright colours.
+    pub bold_is_bright: BoldBright,
     /// How much text fades toward the background, 0–1.
     pub dim: f32,
 }
@@ -69,6 +83,8 @@ impl Default for Theme {
             current_match_bg: Rgb { r: 0xf4, g: 0xd7, b: 0x22 },
             match_fg: Rgb { r: 0x14, g: 0x16, b: 0x1a },
             minimum_contrast: 1.0,
+            force_palette: false,
+            bold_is_bright: BoldBright::Off,
             dim: 0.0,
             palette,
         }
@@ -122,6 +138,19 @@ impl Theme {
             }
         }
         t.minimum_contrast = v.get("minimumContrast").and_then(|b| b.as_f64()).unwrap_or(1.0) as f32;
+        t.force_palette = v.get("forceThemePalette").and_then(|b| b.as_bool()).unwrap_or(false);
+        t.bold_is_bright = match v.get("boldBrightColors").and_then(|s| s.as_str()) {
+            Some("ansi") => BoldBright::Ansi,
+            Some("always") => BoldBright::Always,
+            Some("off") => BoldBright::Off,
+            _ => {
+                if v.get("boldIsBright").and_then(|b| b.as_bool()).unwrap_or(false) {
+                    BoldBright::Ansi
+                } else {
+                    BoldBright::Off
+                }
+            }
+        };
         t
     }
 }
@@ -434,6 +463,20 @@ fn paint_cell(paint: &mut RowPaint, cell: &CellIteration<'_>, x: u16, ctx: &RowC
         Some(s) => (s.bold, s.italic, s.faint, s.invisible, s.inverse, s.strikethrough, s.overline, s.underline),
         None => (false, false, false, false, false, false, false, Underline::None),
     };
+    if bold && theme.bold_is_bright != BoldBright::Off {
+        let ansi_idx = style.and_then(|s| match s.fg_color {
+            StyleColor::Palette(PaletteIndex(i)) if i < 8 => Some(i as usize),
+            _ => None,
+        });
+        if let Some(i) = ansi_idx {
+            fg = theme.palette.ansi[i + 8].into();
+        } else if theme.bold_is_bright == BoldBright::Always {
+            fg = brighten(fg);
+        }
+    }
+    if theme.force_palette && cache.fg.is_some() {
+        fg = nearest_palette_color(fg, &theme.palette);
+    }
     if inverse {
         let bg = bg_opt.unwrap_or(ctx.default_bg);
         bg_opt = Some(fg);
@@ -618,6 +661,64 @@ mod tests {
         let out = ensure_contrast(Rgb { r: 40, g: 40, b: 40 }, Rgb { r: 20, g: 20, b: 20 }, 4.5);
         assert!(contrast(out, Rgb { r: 20, g: 20, b: 20 }) >= 4.4);
     }
+
+    #[test]
+    fn force_palette_maps_rgb_to_nearest_theme_color() {
+        let mut e = Emulator::new(10, 2, 10);
+        // Truecolor close to ANSI red (#cc3e28 in default palette).
+        e.feed(b"\x1b[38;2;210;50;35mhi\x1b[0m");
+        let mut theme = Theme::default();
+        theme.force_palette = true;
+        let mut r = Renderer::new();
+        let f = r.frame(e.terminal(), &theme, &Vec::new(), true);
+        let run = &f.changed[0].1.texts[0];
+        let allowed: Vec<Rgb> = theme.palette.ansi.iter().map(|&c| Rgb::from(c)).chain(std::iter::once(theme.fg())).collect();
+        assert!(allowed.contains(&run.fg), "expected a theme palette colour, got {:?}", run.fg);
+    }
+
+    #[test]
+    fn bold_bright_ansi_promotes_standard_ansi_to_bright() {
+        let mut e = Emulator::new(10, 2, 10);
+        // Bold + ANSI red (31 -> palette 1; bright red is palette 9).
+        e.feed(b"\x1b[1;31mhi\x1b[0m");
+        let mut theme = Theme::default();
+        theme.bold_is_bright = BoldBright::Ansi;
+        let mut r = Renderer::new();
+        let f = r.frame(e.terminal(), &theme, &Vec::new(), true);
+        let run = &f.changed[0].1.texts[0];
+        assert_eq!(run.fg, Rgb::from(theme.palette.ansi[9]));
+    }
+}
+
+/// Maps `c` to the perceptually nearest colour in `palette`'s 16 ANSI colours
+/// or foreground.
+fn nearest_palette_color(c: Rgb, palette: &Palette) -> Rgb {
+    let mut best = Rgb::from(palette.foreground);
+    let mut best_dist = color_dist(c, best);
+    for &entry in &palette.ansi {
+        let cand = Rgb::from(entry);
+        let d = color_dist(c, cand);
+        if d < best_dist {
+            best = cand;
+            best_dist = d;
+        }
+    }
+    best
+}
+
+/// Redmean-weighted squared RGB distance (fast, perceptually balanced).
+fn color_dist(a: Rgb, b: Rgb) -> i64 {
+    let rmean = (a.r as i64 + b.r as i64) / 2;
+    let dr = a.r as i64 - b.r as i64;
+    let dg = a.g as i64 - b.g as i64;
+    let db = a.b as i64 - b.b as i64;
+    (((512 + rmean) * dr * dr) >> 8) + 4 * dg * dg + (((767 - rmean) * db * db) >> 8)
+}
+
+/// Lifts a colour gently toward bright white for "Bold text uses bright colors: Always".
+fn brighten(c: Rgb) -> Rgb {
+    let lift = |v: u8| ((v as f32 * 1.25).min(255.0).max((v as f32) + 28.0).min(255.0)) as u8;
+    Rgb { r: lift(c.r), g: lift(c.g), b: lift(c.b) }
 }
 
 /// Frame and draw timings: `cargo test --release -- --ignored --nocapture bench_`.

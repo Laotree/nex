@@ -1,6 +1,6 @@
 [package]
 name = "nex-core"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 publish = false
 description = "Rex NSH core: protocol, terminal emulation, snapshots and the session server."

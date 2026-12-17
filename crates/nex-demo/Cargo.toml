@@ -1,6 +1,6 @@
 [package]
 name = "nex-demo"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 publish = false
 description = "Nex's demo mode: scripted terminal scenes (an agent, a build, tests, logs, git, a monitor, a deploy) for recording."

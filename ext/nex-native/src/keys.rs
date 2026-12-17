@@ -49,7 +49,9 @@ fn digit_key(c: char) -> Key {
 }
 
 /// Every bound keystroke (in `nsh/keymap`'s spelling) and its key.
-pub fn bindings(apple: bool) -> Vec<(String, Binding)> {
+/// On Apple platforms `option_as_alt` controls whether Option + printable
+/// keys send Alt (ESC + key) or stay unbound so macOS types special keys.
+pub fn bindings(apple: bool, option_as_alt: bool) -> Vec<(String, Binding)> {
     let mut out: Vec<(String, Binding)> = Vec::new();
     let mut add = |stroke: String, key: Key, codepoint: Option<char>| {
         let (prefix, _) = stroke.rsplit_once('+').unwrap_or(("", &stroke));
@@ -96,15 +98,16 @@ pub fn bindings(apple: bool) -> Vec<(String, Binding)> {
             add(format!("{prefix}f{n}"), *key, None);
         }
     }
+    let bind_alt_printable = !apple || option_as_alt;
     for c in 'a'..='z' {
         add(format!("ctrl+{c}"), letter_key(c), Some(c));
         add(format!("ctrl+alt+{c}"), letter_key(c), Some(c));
-        if !apple {
+        if bind_alt_printable {
             add(format!("alt+{c}"), letter_key(c), Some(c));
         }
     }
     for c in '0'..='9' {
-        if !apple {
+        if bind_alt_printable {
             add(format!("alt+{c}"), digit_key(c), Some(c));
         }
     }
@@ -120,7 +123,7 @@ pub fn bindings(apple: bool) -> Vec<(String, Binding)> {
     ];
     for (name, key, c) in punct {
         add(format!("ctrl+{name}"), key, Some(c));
-        if !apple {
+        if bind_alt_printable {
             add(format!("alt+{name}"), key, Some(c));
         }
     }
@@ -221,32 +224,121 @@ pub fn mouse_report(
     (!out.is_empty()).then_some(out)
 }
 
+/// Whether the current macOS keyboard layout is a U.S. / ASCII layout
+/// (where Option is not needed to type `@`, `{`, `}`, `|`, etc.).
+///
+/// Reads `com.apple.HIToolbox`'s `AppleCurrentKeyboardLayoutInputSourceID`
+/// through `CFPreferences` (thread-safe) rather than Carbon's `TIS*` APIs,
+/// which assert the macOS main queue (`SIGTRAP` on `nsh-engine`).
+#[cfg(target_os = "macos")]
+pub fn macos_us_keyboard_layout() -> bool {
+    use std::ffi::{c_char, c_void};
+    type CFIndex = isize;
+    const UTF8: u32 = 0x0800_0100;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFStringCreateWithBytes(
+            alloc: *const c_void,
+            bytes: *const u8,
+            num_bytes: CFIndex,
+            encoding: u32,
+            is_external: u8,
+        ) -> *const c_void;
+        fn CFPreferencesCopyAppValue(key: *const c_void, app_id: *const c_void) -> *const c_void;
+        fn CFGetTypeID(cf: *const c_void) -> usize;
+        fn CFStringGetTypeID() -> usize;
+        fn CFStringGetLength(string: *const c_void) -> CFIndex;
+        fn CFStringGetMaximumSizeForEncoding(length: CFIndex, encoding: u32) -> CFIndex;
+        fn CFStringGetCString(string: *const c_void, buffer: *mut c_char, size: CFIndex, encoding: u32) -> u8;
+        fn CFRelease(cf: *const c_void);
+    }
+    const KEY: &[u8] = b"AppleCurrentKeyboardLayoutInputSourceID";
+    const APP: &[u8] = b"com.apple.HIToolbox";
+    // SAFETY: CoreFoundation strings and preference values created/copied here
+    // are checked for null and released before returning; `CFPreferences` is
+    // safe to call from any thread.
+    unsafe {
+        let key = CFStringCreateWithBytes(std::ptr::null(), KEY.as_ptr(), KEY.len() as CFIndex, UTF8, 0);
+        let app = CFStringCreateWithBytes(std::ptr::null(), APP.as_ptr(), APP.len() as CFIndex, UTF8, 0);
+        if key.is_null() || app.is_null() {
+            if !key.is_null() {
+                CFRelease(key);
+            }
+            if !app.is_null() {
+                CFRelease(app);
+            }
+            return true;
+        }
+        let val = CFPreferencesCopyAppValue(key, app);
+        CFRelease(key);
+        CFRelease(app);
+        if val.is_null() {
+            return true;
+        }
+        let is_us = if CFGetTypeID(val) == CFStringGetTypeID() {
+            let size = CFStringGetMaximumSizeForEncoding(CFStringGetLength(val), UTF8) + 1;
+            let mut buf = vec![0u8; size.max(1) as usize];
+            if CFStringGetCString(val, buf.as_mut_ptr().cast(), size, UTF8) != 0 {
+                let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+                let name = String::from_utf8_lossy(&buf[..end]);
+                is_us_layout_id(&name)
+            } else {
+                true
+            }
+        } else {
+            true
+        };
+        CFRelease(val);
+        is_us
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn macos_us_keyboard_layout() -> bool {
+    true
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_us_layout_id(id: &str) -> bool {
+    matches!(
+        id,
+        "com.apple.keylayout.US"
+            | "com.apple.keylayout.ABC"
+            | "com.apple.keylayout.USExtended"
+            | "com.apple.keylayout.Dvorak"
+            | "com.apple.keylayout.Colemak"
+            | "com.apple.keylayout.PinyinKeyboard"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use nex_core::emu::Emulator;
     use nex_core::emu::ghostty_vt::terminal::Mode;
 
-    fn sends(apple: bool, stroke: &str, e: &Emulator) -> Option<Vec<u8>> {
+    fn sends(apple: bool, option_as_alt: bool, stroke: &str, e: &Emulator) -> Option<Vec<u8>> {
         let mut enc = key::Encoder::new().unwrap();
-        bindings(apple).into_iter().find(|(k, _)| k == stroke).map(|(_, b)| encode(&mut enc, e.terminal(), &b))
+        bindings(apple, option_as_alt).into_iter().find(|(k, _)| k == stroke).map(|(_, b)| encode(&mut enc, e.terminal(), &b))
     }
 
     #[test]
     fn keys_send_what_xterm_sends() {
         let mut e = Emulator::new(80, 24, 10);
-        assert_eq!(sends(false, "up", &e).unwrap(), b"\x1b[A");
-        assert_eq!(sends(false, "ctrl+left", &e).unwrap(), b"\x1b[1;5D");
-        assert_eq!(sends(false, "ctrl+c", &e).unwrap(), b"\x03");
-        assert_eq!(sends(false, "alt+b", &e).unwrap(), b"\x1bb");
-        assert_eq!(sends(false, "enter", &e).unwrap(), b"\r");
-        assert_eq!(sends(false, "backspace", &e).unwrap(), b"\x7f");
-        assert_eq!(sends(false, "ctrl+shift+left", &e), None, "the app's");
-        assert_eq!(sends(true, "cmd+left", &e).unwrap(), b"\x01");
+        assert_eq!(sends(false, false, "up", &e).unwrap(), b"\x1b[A");
+        assert_eq!(sends(false, false, "ctrl+left", &e).unwrap(), b"\x1b[1;5D");
+        assert_eq!(sends(false, false, "ctrl+c", &e).unwrap(), b"\x03");
+        assert_eq!(sends(false, false, "alt+b", &e).unwrap(), b"\x1bb");
+        assert_eq!(sends(true, true, "alt+b", &e).unwrap(), b"\x1bb");
+        assert_eq!(sends(true, false, "alt+b", &e), None);
+        assert_eq!(sends(false, false, "enter", &e).unwrap(), b"\r");
+        assert_eq!(sends(false, false, "backspace", &e).unwrap(), b"\x7f");
+        assert_eq!(sends(false, false, "ctrl+shift+left", &e), None, "the app's");
+        assert_eq!(sends(true, false, "cmd+left", &e).unwrap(), b"\x01");
         // Application cursor mode.
         e.feed(b"\x1b[?1h");
         assert!(e.mode(Mode::DECCKM));
-        assert_eq!(sends(false, "up", &e).unwrap(), b"\x1bOA");
+        assert_eq!(sends(false, false, "up", &e).unwrap(), b"\x1bOA");
     }
 
     #[test]
@@ -254,17 +346,29 @@ mod tests {
         let mut e = Emulator::new(80, 24, 10);
         // Disambiguate escape codes.
         e.feed(b"\x1b[>1u");
-        assert_eq!(sends(false, "escape", &e).unwrap(), b"\x1b[27u");
+        assert_eq!(sends(false, false, "escape", &e).unwrap(), b"\x1b[27u");
     }
 
     #[test]
     fn no_key_is_bound_twice() {
         for apple in [true, false] {
-            let mut seen = std::collections::HashSet::new();
-            for (k, _) in bindings(apple) {
-                assert!(seen.insert(k.clone()), "{k} twice");
+            for opt_alt in [true, false] {
+                let mut seen = std::collections::HashSet::new();
+                for (k, _) in bindings(apple, opt_alt) {
+                    assert!(seen.insert(k.clone()), "{k} twice");
+                }
             }
         }
+    }
+
+    #[test]
+    fn us_layout_detection() {
+        assert!(is_us_layout_id("com.apple.keylayout.US"));
+        assert!(is_us_layout_id("com.apple.keylayout.ABC"));
+        assert!(is_us_layout_id("com.apple.keylayout.PinyinKeyboard"));
+        assert!(!is_us_layout_id("com.apple.keylayout.German"));
+        // Must be safe off the macOS main thread (nsh-engine runs on a worker thread).
+        let _ = std::thread::spawn(macos_us_keyboard_layout).join().unwrap();
     }
 
     #[test]

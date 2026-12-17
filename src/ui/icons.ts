@@ -86,6 +86,14 @@ function splitGlyph(divider: string): string {
   return `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='20.3' height='15.1' x='1.85' y='4.45' rx='2.5'/%3E%3Cpath d='${divider}'/%3E%3C/svg%3E`;
 }
 
+/** Cursor shape glyphs (Block, Bar, Underline) for Settings ▸ Terminal ▸ Cursor. */
+const CURSOR_BLOCK =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Crect x='6' y='3' width='12' height='18' rx='2' fill='currentColor'/%3E%3C/svg%3E";
+const CURSOR_BAR =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.5' stroke-linecap='round'%3E%3Cline x1='12' y1='3' x2='12' y2='21'/%3E%3C/svg%3E";
+const CURSOR_UNDERLINE =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.5' stroke-linecap='round'%3E%3Cline x1='5' y1='20' x2='19' y2='20'/%3E%3C/svg%3E";
+
 export const icons = {
   terminal: Terminal,
   stack: Layers,
@@ -170,6 +178,9 @@ export const icons = {
   comfortable: LayoutGrid,
   compact: Grid2x2,
   circlePlus: CirclePlus,
+  cursorBlock: CURSOR_BLOCK,
+  cursorBar: CURSOR_BAR,
+  cursorUnderline: CURSOR_UNDERLINE,
 } as const;
 
 export type IconName = keyof typeof icons;

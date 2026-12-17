@@ -279,7 +279,7 @@ impl Nex {
 
     /// This build's version.
     pub fn version() -> String {
-        env!("CARGO_PKG_VERSION").to_owned()
+        option_env!("NEX_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")).to_owned()
     }
 
     /// Where `nexd` was found, or null when the app runs its own server.
@@ -302,6 +302,12 @@ impl Nex {
     /// empty when they cannot be read.
     pub fn font_families() -> Vec<String> {
         fonts::installed_families()
+    }
+
+    /// The monospaced font families installed here, sorted, without hidden
+    /// ones; empty when they cannot be read.
+    pub fn monospaced_font_families() -> Vec<String> {
+        fonts::installed_monospaced_families()
     }
 
     /// The machine's name.

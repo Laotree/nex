@@ -37,14 +37,13 @@ export const glassAlpha = {
    * glass, the panes told apart by the theme's step and their hairline. */
   ground: mac ? 0.8 : 0.84,
   /** How much `glassTintColor` alpha macOS's `NSGlassEffectView` gets on a
-   * light tinted surface (matching Rex's `MaterialStyles-BlendTheme.json`
-   * gentle hue tint without turning Liquid Glass muddy or opaque). */
-  tintLight: 0.18,
-  /** A colour wash painted over macOS's Liquid Glass ground: kept translucent
-   * so macOS Liquid Glass stays airy and bright like Rex (`Modern` has zero
-   * theme wash; `BlendTheme` adds only a light brightened wash). */
-  groundWashDark: 0.32,
-  groundWashLight: 0.24,
+   * light tinted surface (gentle hue tint without turning Liquid Glass muddy). */
+  tintLight: 0.28,
+  /** A colour wash painted over macOS's Liquid Glass ground: dense enough to
+   * keep desktop wallpaper highlights softly diffused (as Rex's sidebar does)
+   * while letting ambient colour and depth show through. */
+  groundWashDark: 0.66,
+  groundWashLight: 0.56,
   /** A pane's terminal ground stays opaque (Rex keeps Liquid Glass on the
    * sidebar, toolbar, pane gaps and overlays, never washing out a terminal
    * theme's background behind the text). */
@@ -53,17 +52,15 @@ export const glassAlpha = {
   paneLight: 1,
   /** Popovers over glass. Off macOS there is no blur to lean on (see
    * `frosted`), so they keep nearly all of their colour. On macOS the wash
-   * lies over the glass's own, which is near white in a light theme: more
-   * than half and the panel reads as opaque, much less and what is behind
-   * drowns the shortcuts' grey. */
-  panel: mac ? 0.5 : 1,
+   * keeps the list crisp over bright or busy terminals while still breathing. */
+  panel: mac ? 0.72 : 1,
   /** In-app notices: a few words over a terminal, so they can be clearer
    * than a popover's list. */
-  toast: mac ? 0.28 : 1,
+  toast: mac ? 0.48 : 1,
   /** Popovers in Classic. */
   panelClassic: mac ? 0.97 : 1,
   /** Dialogs, over terminals that recede behind them. */
-  dialog: mac ? 0.5 : 0.92,
+  dialog: mac ? 0.72 : 0.92,
   dialogClassic: 0.92,
 } as const;
 
@@ -103,22 +100,18 @@ export function glassGround(chrome: string, active: boolean) {
   if (mac) {
     const light = isLight(chrome);
     if (!settings().tintWithTheme) {
-      // Matches Rex's `MaterialStyles-Modern.json`: airy clear/white glass in
-      // light mode (no theme wash) and 40% black tint in dark mode.
       return light
         ? {
             glassEffect: "regular" as const,
-            glassTintColor: "rgba(255, 255, 255, 0.25)",
-            backgroundColor: "rgba(255, 255, 255, 0.14)",
+            glassTintColor: "rgba(255, 255, 255, 0.42)",
+            backgroundColor: "rgba(255, 255, 255, 0.5)",
           }
         : {
             glassEffect: "regular" as const,
-            glassTintColor: "rgba(0, 0, 0, 0.4)",
-            backgroundColor: "rgba(0, 0, 0, 0.18)",
+            glassTintColor: "rgba(0, 0, 0, 0.62)",
+            backgroundColor: "rgba(0, 0, 0, 0.56)",
           };
     }
-    // Matches Rex's `MaterialStyles-BlendTheme.json`: keep the glass bright and
-    // genuinely translucent while adding a delicate theme-coloured tint.
     return light
       ? {
           glassEffect: "regular" as const,
@@ -127,7 +120,7 @@ export function glassGround(chrome: string, active: boolean) {
         }
       : {
           glassEffect: "regular" as const,
-          glassTintColor: translucent(chrome, 0.45),
+          glassTintColor: translucent(chrome, 0.65),
           backgroundColor: translucent(chrome, glassAlpha.groundWashDark),
         };
   }
@@ -182,8 +175,8 @@ export function glassSurface(fill: string, alpha: number, active: boolean) {
   if (mac && !preLiquidMac) {
     const light = isLight(fill);
     const tint = light ? Math.min(alpha, glassAlpha.tintLight) : alpha;
-    const wash = light ? Math.min(0.92, alpha) : Math.min(0.65, alpha * 0.65);
-    return { glassEffect: "regular" as const, glassTintColor: translucent(fill, tint), backgroundColor: translucent(fill, wash) };
+    const wash = light ? Math.min(0.95, alpha + 0.06) : Math.min(0.86, alpha * 0.88);
+    return { glassEffect: "regular" as const, glassTintColor: translucent(fill, tint), backgroundColor: translucent(fill, +wash.toFixed(3)) };
   }
   return { backgroundColor: translucent(fill, alpha) };
 }

@@ -1339,7 +1339,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nex-core"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "dirs",
  "ghostty-vt",
@@ -1356,7 +1356,7 @@ dependencies = [
 
 [[package]]
 name = "nex-native"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "futures-channel",

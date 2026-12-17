@@ -6,6 +6,7 @@
 
 import { computed, signal } from "nsh";
 import { checkForUpdate, downloadUpdate, installAndRestart, installOnQuit, shellInfo, type AppUpdate } from "nsh/updater";
+import { Nex } from "nex-native";
 import { setSetting, settings } from "./settings";
 import { showToast } from "./toasts";
 
@@ -62,6 +63,18 @@ export function installedVersion(): string | null {
   } catch {
     return null;
   }
+}
+
+/** This build's version: the packaged app's version when installed, else
+ * the native crate's version in a development run. */
+export function appVersion(): string {
+  try {
+    const v = shellInfo().version;
+    if (v) return v;
+  } catch {
+    // Development run or test without nsh/updater.
+  }
+  return Nex.version();
 }
 
 /** Whether this run can update itself at all (a packaged build). */
