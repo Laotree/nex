@@ -17,6 +17,7 @@ import { DeveloperPage } from "./DeveloperPage";
 import { PluginPage, PluginsPage } from "./PluginsPage";
 import { pluginName } from "../state/plugins";
 import { GeneralPage } from "./GeneralPage";
+import { RemoteHostsPage } from "./RemoteHostsPage";
 
 type Tone = Parameters<typeof AppIcon>[0]["tone"];
 
@@ -45,10 +46,11 @@ export const PAGES: PageDef[] = [
   { id: "status:error", title: "Error", icon: "bell", tone: "notifications", parent: "notifications" },
   { id: "status:done", title: "Done", icon: "bell", tone: "notifications", parent: "notifications" },
   { id: "plugins", title: "Plugins", icon: "plug", tone: "plugins", keywords: "rex lua plugin marketplace actions extensions install diffdeck linear jira homemade" },
+  { id: "remote-hosts", title: "Remote Hosts", icon: "globe", tone: "remote", keywords: "server servers host hosts remote pair pairing revoke unpair address" },
   { id: "developer", title: "Developer", icon: "hammer", tone: "developer", keywords: "diagnostics debug version" },
 ];
 
-const GROUPS = [["general"], ["interface", "themes"], ["terminal", "shortcuts", "notifications"], ["plugins", "developer"]];
+const GROUPS = [["general"], ["interface", "themes"], ["terminal", "shortcuts", "notifications"], ["plugins", "remote-hosts", "developer"]];
 
 /** A page by its id; `plugin:<id>` is a plugin's own, under Plugins. */
 function pageOf(id: string): PageDef | undefined {
@@ -176,6 +178,7 @@ function Page() {
       {id().startsWith("status:") ? <StatusPage kind={id().slice(7) as any} /> : null}
       {id() === "plugins" ? <PluginsPage /> : null}
       {id().startsWith("plugin:") ? <PluginPage id={id().slice(7)} /> : null}
+      {id() === "remote-hosts" ? <RemoteHostsPage /> : null}
       {id() === "developer" ? <DeveloperPage /> : null}
     </>
   );

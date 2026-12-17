@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Settings ▸ Remote Hosts configures servers with an address, name and icon, and revokes them after a confirmation. The list is kept in settings.
 - The terminal's cursor glides to its next cell instead of jumping. Settings ▸ Interface ▸ Animation sets how fast, and Off turns it off, as does the system's reduced motion.
 - Settings ▸ Plugins installs plugins with one press (DiffDeck, Linear, Jira, Homemade), with a page for each plugin's options, API key (kept in the macOS Keychain) and shortcuts. It also updates, turns off and uninstalls them. No terminal or `init.lua` needed.
 - Plugins and Developer have their own icon colors in Settings, and the pane header's buttons match Rex's size and spacing.
