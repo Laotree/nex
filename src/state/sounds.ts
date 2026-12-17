@@ -35,12 +35,17 @@ function load(sound: Sound): Promise<Player | null> {
   return p;
 }
 
+/** Whether `playSound` makes a sound (Play sounds on, volume above 0). */
+export function willPlay(): boolean {
+  const s = settings();
+  return s.playSounds && s.soundVolume > 0;
+}
+
 /** Plays `sound` when Settings ▸ Notifications ▸ Play sounds is on (or
  * always, with `force`, for the settings' preview). */
 export async function playSound(sound: Sound, force = false) {
-  const s = settings();
-  if (!force && !s.playSounds) return;
-  const volume = Math.min(1, Math.max(0, s.soundVolume));
+  if (!force && !willPlay()) return;
+  const volume = Math.min(1, Math.max(0, settings().soundVolume));
   if (volume === 0) return;
   const player = await load(sound);
   try {

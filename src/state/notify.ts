@@ -8,7 +8,7 @@ import { Clipboard, Notifications } from "nsh";
 import { currentSessionId, focusedPaneId, onPaneEvent, paneInfo, tabOfPane } from "../nex/client";
 import type { PaneEvent } from "../nex/types";
 import { settings, type StatusKind } from "./settings";
-import { playSound } from "./sounds";
+import { playSound, willPlay } from "./sounds";
 import { showToast } from "./toasts";
 import { windowFocused } from "./ui";
 import { paneTitle } from "../workspace/titles";
@@ -48,15 +48,16 @@ export function startNotifications(showPane: (pane: number) => void) {
         if (kind !== "working" && !visible) {
           showToast({ kind: kind as any, title: `${title}: ${kind}`, body: e.message ?? where?.session.name, pane: e.pane }, 6000);
         }
-        if (s.systemNotifications && conf.systemNotification && !visible) system(`${title} — ${kind}`, e.message ?? "", s.playSounds && conf.playSound);
-        if (conf.playSound && kind !== "working" && !visible) playSound(conf.sound);
+        const chime = conf.playSound && kind !== "working" && !visible && willPlay();
+        if (s.systemNotifications && conf.systemNotification && !visible) system(`${title} — ${kind}`, e.message ?? "", chime);
+        if (chime) playSound(conf.sound);
         return;
       }
       case "notify": {
         if (!s.terminalNotifications || muted) return;
         const visible = inView(e.pane);
         if (!visible) showToast({ kind: "info", title: e.title ?? title, body: e.body, pane: e.pane }, 6000);
-        if (s.systemNotifications && !visible) system(e.title ?? title, e.body, s.playSounds);
+        if (s.systemNotifications && !visible) system(e.title ?? title, e.body, willPlay());
         if (!visible) playSound("attention");
         return;
       }
@@ -72,7 +73,7 @@ export function startNotifications(showPane: (pane: number) => void) {
         const failed = e.code != null && e.code !== 0;
         const what = `${failed ? `Failed (exit ${e.code})` : "Finished"} after ${duration(e.millis)}`;
         showToast({ kind: failed ? "error" : "done", title, body: what, pane: e.pane }, 6000);
-        if (s.systemNotifications) system(title, what, s.playSounds);
+        if (s.systemNotifications) system(title, what, willPlay());
         playSound(failed ? "error" : s.commandSound);
         return;
       }
