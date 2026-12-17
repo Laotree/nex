@@ -20,6 +20,21 @@ fn shell_command(script: &str) -> Vec<String> {
     }
 }
 
+/// Prints `marker`, then keeps a shell reading input so text written to the
+/// pane is echoed. Unix terminals echo input even while `sleep` runs; a Windows
+/// pseudo console only echoes what a program reads, so Windows stays in an
+/// interactive cmd.exe.
+fn ready_shell(marker: &str) -> Vec<String> {
+    #[cfg(windows)]
+    {
+        vec!["cmd.exe".into(), "/Q".into(), "/K".into(), format!("echo {marker}")]
+    }
+    #[cfg(not(windows))]
+    {
+        shell_command(&format!("echo {marker}; sleep 30"))
+    }
+}
+
 fn interactive_command() -> Vec<String> {
     #[cfg(windows)]
     {
@@ -284,7 +299,7 @@ fn rex_client_shares_sessions_with_nex_clients() {
                 "layout": {
                     "block": {
                         "flavor": "com.superlogical.terminal.shell",
-                        "options": { "command": shell_command("echo rex-ready; sleep 30") }
+                        "options": { "command": ready_shell("rex-ready") }
                     }
                 }
             }]
