@@ -6,7 +6,7 @@
 //! method subset onto the existing server state. The existing Nex
 //! protocol is unchanged; both clients can share the same sessions.
 
-use super::{Client, EmuCmd, Frame, Pane, Session, State, apply_size};
+use super::{Client, EmuCmd, Frame, FrameTx, Pane, Session, State, apply_size};
 use crate::emu::TextFormat;
 use crate::layout::{self, Rect};
 use crate::proto::*;
@@ -18,13 +18,17 @@ use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{RecvTimeoutError, SyncSender, channel, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PROTOCOL: &str = "rex.control.v1";
 const API_REVISION: u32 = 37;
 const MAX_MESSAGE: usize = 1024 * 1024;
+const OUT_QUEUE: usize = 64;
+const DATA_QUEUE: usize = 256;
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What a started Rex listener exposes.
 pub(crate) struct Started {
@@ -34,7 +38,7 @@ pub(crate) struct Started {
 
 struct Conn {
     id: String,
-    tx: Sender<Out>,
+    tx: SyncSender<Out>,
     seq: AtomicU64,
     attached: Mutex<HashSet<SessionId>>,
 }
@@ -62,6 +66,8 @@ struct Runtime {
     started_at: u64,
     listeners: Mutex<Vec<Value>>,
     tickets: Mutex<HashMap<[u8; 16], Ticket>>,
+    open: Mutex<HashMap<u64, OpenStream>>,
+    next_conn: AtomicU64,
 }
 
 /// Starts the configured Rex control listeners.
@@ -82,6 +88,8 @@ pub(crate) fn start(
         started_at: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
         listeners: Mutex::new(Vec::new()),
         tickets: Mutex::new(HashMap::new()),
+        open: Mutex::new(HashMap::new()),
+        next_conn: AtomicU64::new(0),
     });
     let mut endpoints = Vec::new();
     let mut socket_paths = Vec::new();
@@ -112,9 +120,14 @@ pub(crate) fn start(
                         }
                         match listener.accept() {
                             Ok((stream, _)) => {
-                                let rt = rt.clone();
+                                let conn_rt = rt.clone();
+                                let id = conn_rt.next_conn.fetch_add(1, Ordering::SeqCst);
+                                if let Ok(dup) = stream.try_clone() {
+                                    conn_rt.open.lock().insert(id, OpenStream::Unix(dup));
+                                }
                                 let _ = thread::Builder::new().name("rex-conn".into()).spawn(move || {
-                                    serve_unix(rt, stream);
+                                    serve_unix(conn_rt.clone(), stream);
+                                    conn_rt.open.lock().remove(&id);
                                 });
                             }
                             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -122,6 +135,9 @@ pub(crate) fn start(
                             }
                             Err(_) => break,
                         }
+                    }
+                    if stop.load(Ordering::SeqCst) {
+                        rt.close_open();
                     }
                 })?;
             }
@@ -160,9 +176,14 @@ pub(crate) fn start(
                     }
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            let rt = rt.clone();
+                            let conn_rt = rt.clone();
+                            let id = conn_rt.next_conn.fetch_add(1, Ordering::SeqCst);
+                            if let Ok(dup) = stream.try_clone() {
+                                conn_rt.open.lock().insert(id, OpenStream::Tcp(dup));
+                            }
                             let _ = thread::Builder::new().name("rex-conn".into()).spawn(move || {
-                                serve_tcp(rt, stream);
+                                serve_tcp(conn_rt.clone(), stream);
+                                conn_rt.open.lock().remove(&id);
                             });
                         }
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -170,6 +191,9 @@ pub(crate) fn start(
                         }
                         Err(_) => break,
                     }
+                }
+                if stop.load(Ordering::SeqCst) {
+                    rt.close_open();
                 }
             })?;
         }
@@ -232,6 +256,65 @@ fn same_user(stream: &std::os::unix::net::UnixStream) -> bool {
     }
 }
 
+trait RexStream: Read + Write + Send + 'static {
+    fn dup(&self) -> io::Result<Self>
+    where
+        Self: Sized;
+    fn shutdown_both(&self);
+    fn set_timeout(&self, read: Option<Duration>, write: Option<Duration>) -> io::Result<()>;
+}
+
+impl RexStream for TcpStream {
+    fn dup(&self) -> io::Result<Self> {
+        self.try_clone()
+    }
+
+    fn shutdown_both(&self) {
+        let _ = self.shutdown(std::net::Shutdown::Both);
+    }
+
+    fn set_timeout(&self, read: Option<Duration>, write: Option<Duration>) -> io::Result<()> {
+        self.set_read_timeout(read)?;
+        self.set_write_timeout(write)
+    }
+}
+
+#[cfg(unix)]
+impl RexStream for std::os::unix::net::UnixStream {
+    fn dup(&self) -> io::Result<Self> {
+        self.try_clone()
+    }
+
+    fn shutdown_both(&self) {
+        let _ = self.shutdown(std::net::Shutdown::Both);
+    }
+
+    fn set_timeout(&self, read: Option<Duration>, write: Option<Duration>) -> io::Result<()> {
+        self.set_read_timeout(read)?;
+        self.set_write_timeout(write)
+    }
+}
+
+enum OpenStream {
+    Tcp(TcpStream),
+    #[cfg(unix)]
+    Unix(std::os::unix::net::UnixStream),
+}
+
+impl OpenStream {
+    fn shutdown(&self) {
+        match self {
+            Self::Tcp(stream) => {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+            #[cfg(unix)]
+            Self::Unix(stream) => {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+        }
+    }
+}
+
 #[cfg(unix)]
 fn serve_unix(rt: Arc<Runtime>, stream: std::os::unix::net::UnixStream) {
     let _ = stream.set_nonblocking(false);
@@ -240,18 +323,20 @@ fn serve_unix(rt: Arc<Runtime>, stream: std::os::unix::net::UnixStream) {
         let _ = s.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
         return;
     }
+    let _ = stream.set_timeout(Some(HANDSHAKE_TIMEOUT), Some(WRITE_TIMEOUT));
     let Ok(reader_stream) = stream.try_clone() else { return };
-    serve_io(rt, BufReader::new(reader_stream), stream);
+    serve_io(rt, BufReader::new(reader_stream), stream, false);
 }
 
 fn serve_tcp(rt: Arc<Runtime>, stream: TcpStream) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_nodelay(true);
+    let _ = stream.set_timeout(Some(HANDSHAKE_TIMEOUT), Some(WRITE_TIMEOUT));
     let Ok(reader_stream) = stream.try_clone() else { return };
-    serve_io(rt, BufReader::new(reader_stream), stream);
+    serve_io(rt, BufReader::new(reader_stream), stream, true);
 }
 
-fn serve_io<R: Read, W: Write + Send + 'static>(rt: Arc<Runtime>, mut reader: BufReader<R>, mut writer: W) {
+fn serve_io<S: RexStream>(rt: Arc<Runtime>, mut reader: BufReader<S>, mut writer: S, tcp: bool) {
     let mut request = Vec::new();
     match read_http_head(&mut reader, &mut request) {
         Ok(true) => {}
@@ -281,6 +366,13 @@ fn serve_io<R: Read, W: Write + Send + 'static>(rt: Arc<Runtime>, mut reader: Bu
             headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
         }
     }
+    // Browsers attach Origin to WebSocket upgrades, so any page could
+    // drive the loopback listener. Native Rex clients do not send it;
+    // Unix peers already pass the uid check.
+    if tcp && headers.contains_key("origin") {
+        let _ = writer.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+        return;
+    }
     let key = headers.get("sec-websocket-key").cloned().unwrap_or_default();
     let protocols = headers.get("sec-websocket-protocol").cloned().unwrap_or_default();
     if key.is_empty() || !protocols.split(',').any(|p| p.trim() == wanted) {
@@ -298,8 +390,12 @@ fn serve_io<R: Read, W: Write + Send + 'static>(rt: Arc<Runtime>, mut reader: Bu
         return;
     }
     let _ = writer.flush();
+    // The handshake has a read timeout; established connections stay open
+    // while idle. A write timeout stops a non-reading peer from blocking
+    // the writer thread forever.
+    let _ = writer.set_timeout(None, Some(WRITE_TIMEOUT));
 
-    let (tx, rx) = channel::<Out>();
+    let (tx, rx) = sync_channel::<Out>(OUT_QUEUE);
     let writer_thread = thread::Builder::new().name("rex-writer".into()).spawn(move || {
         while let Ok(msg) = rx.recv() {
             let ok = match msg {
@@ -322,6 +418,8 @@ fn serve_io<R: Read, W: Write + Send + 'static>(rt: Arc<Runtime>, mut reader: Bu
                 break;
             }
         }
+        // Wake the reader thread when the writer stops first.
+        writer.shutdown_both();
     });
     let tx_ok = tx.clone();
     if path == "/api/data" {
@@ -329,7 +427,8 @@ fn serve_io<R: Read, W: Write + Send + 'static>(rt: Arc<Runtime>, mut reader: Bu
     } else {
         run_connection(rt, &mut reader, &tx_ok);
     }
-    let _ = tx.send(Out::Close(1000));
+    let _ = tx.try_send(Out::Close(1000));
+    drop(tx);
     if let Ok(handle) = writer_thread {
         let _ = handle.join();
     }
@@ -355,7 +454,7 @@ fn read_http_head<R: Read>(reader: &mut BufReader<R>, out: &mut Vec<u8>) -> io::
     }
 }
 
-fn run_connection<R: Read>(rt: Arc<Runtime>, reader: &mut BufReader<R>, tx: &Sender<Out>) {
+fn run_connection<S: RexStream>(rt: Arc<Runtime>, reader: &mut BufReader<S>, tx: &SyncSender<Out>) {
     let mut conn: Option<Arc<Conn>> = None;
     loop {
         let text = match read_ws_message(reader, tx) {
@@ -363,7 +462,7 @@ fn run_connection<R: Read>(rt: Arc<Runtime>, reader: &mut BufReader<R>, tx: &Sen
             Ok(None) => break,
             Err(e) => {
                 if e.kind() == io::ErrorKind::InvalidData {
-                    let _ = tx.send(Out::Close(1009));
+                    let _ = tx.try_send(Out::Close(1009));
                 }
                 break;
             }
@@ -371,7 +470,7 @@ fn run_connection<R: Read>(rt: Arc<Runtime>, reader: &mut BufReader<R>, tx: &Sen
         let value: Value = match serde_json::from_str(&text) {
             Ok(v) => v,
             Err(_) => {
-                let _ = tx.send(Out::Close(1008));
+                let _ = tx.try_send(Out::Close(1008));
                 break;
             }
         };
@@ -396,12 +495,12 @@ fn run_connection<R: Read>(rt: Arc<Runtime>, reader: &mut BufReader<R>, tx: &Sen
                     "api_revision": API_REVISION,
                     "api_server_revision": API_REVISION,
                 });
-                let _ = tx.send(Out::Text(welcome.to_string()));
+                let _ = tx.try_send(Out::Text(welcome.to_string()));
                 conn = Some(c);
             }
             Some("request") => {
                 let Some(c) = conn.as_ref() else {
-                    let _ = tx.send(Out::Close(1008));
+                    let _ = tx.try_send(Out::Close(1008));
                     break;
                 };
                 let req_id = value.get("id").cloned().unwrap_or(Value::Null);
@@ -412,10 +511,10 @@ fn run_connection<R: Read>(rt: Arc<Runtime>, reader: &mut BufReader<R>, tx: &Sen
                     Ok(payload) => json!({ "type": "response", "id": req_id, "seq": seq, "payload": payload }),
                     Err(err) => json!({ "type": "response", "id": req_id, "seq": seq, "error": err.to_json() }),
                 };
-                let _ = tx.send(Out::Text(response.to_string()));
+                let _ = tx.try_send(Out::Text(response.to_string()));
             }
             _ => {
-                let _ = tx.send(Out::Close(1008));
+                let _ = tx.try_send(Out::Close(1008));
                 break;
             }
         }
@@ -425,12 +524,12 @@ fn run_connection<R: Read>(rt: Arc<Runtime>, reader: &mut BufReader<R>, tx: &Sen
     }
 }
 
-fn reject_data(tx: &Sender<Out>, reason: u8) {
-    let _ = tx.send(Out::Binary(vec![0x82, reason]));
-    let _ = tx.send(Out::CloseReason(1008, "data handshake rejected".into()));
+fn reject_data(tx: &SyncSender<Out>, reason: u8) {
+    let _ = tx.try_send(Out::Binary(vec![0x82, reason]));
+    let _ = tx.try_send(Out::CloseReason(1008, "data handshake rejected".into()));
 }
 
-fn read_ws_raw<R: Read>(reader: &mut R, tx: &Sender<Out>) -> io::Result<Option<(u8, Vec<u8>)>> {
+fn read_ws_raw<R: Read>(reader: &mut R, tx: &SyncSender<Out>) -> io::Result<Option<(u8, Vec<u8>)>> {
     let mut message: Option<(u8, Vec<u8>)> = None;
     loop {
         let Some((fin, opcode, payload)) = read_ws_frame(reader)? else {
@@ -439,7 +538,7 @@ fn read_ws_raw<R: Read>(reader: &mut R, tx: &Sender<Out>) -> io::Result<Option<(
         match opcode {
             8 => return Ok(None),
             9 => {
-                let _ = tx.send(Out::Pong(payload));
+                let _ = tx.try_send(Out::Pong(payload));
             }
             10 => {}
             1 | 2 => {
@@ -456,7 +555,7 @@ fn read_ws_raw<R: Read>(reader: &mut R, tx: &Sender<Out>) -> io::Result<Option<(
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected continuation"));
                 };
                 if buf.len() + payload.len() > MAX_MESSAGE {
-                    let _ = tx.send(Out::Close(1009));
+                    let _ = tx.try_send(Out::Close(1009));
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "message too large"));
                 }
                 buf.extend_from_slice(&payload);
@@ -465,24 +564,27 @@ fn read_ws_raw<R: Read>(reader: &mut R, tx: &Sender<Out>) -> io::Result<Option<(
                 }
             }
             _ => {
-                let _ = tx.send(Out::Close(1002));
+                let _ = tx.try_send(Out::Close(1002));
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "unknown opcode"));
             }
         }
     }
 }
 
-fn send_stream_bytes(tx: &Sender<Out>, data: &[u8]) {
+fn send_stream_bytes(tx: &SyncSender<Out>, data: &[u8]) -> bool {
     for chunk in data.chunks(64 * 1024) {
+        // Blocking on the bounded queue keeps a snapshot burst whole.
+        // The writer's timeout closes a reader that stops draining.
         if tx.send(Out::Binary(chunk.to_vec())).is_err() {
-            break;
+            return false;
         }
     }
+    true
 }
 
-fn send_apc(tx: &Sender<Out>, nonce: u64, message: &Value) {
+fn send_apc(tx: &SyncSender<Out>, nonce: u64, message: &Value) -> bool {
     let text = format!("\x1b_rex1;{nonce};{message}\x1b\\");
-    let _ = tx.send(Out::Binary(text.into_bytes()));
+    tx.send(Out::Binary(text.into_bytes())).is_ok()
 }
 
 fn resize_apc(cols: u16, rows: u16) -> Value {
@@ -514,7 +616,7 @@ fn theme_apc() -> Value {
     })
 }
 
-fn run_data_connection<R: Read>(rt: Arc<Runtime>, reader: &mut BufReader<R>, tx: &Sender<Out>) {
+fn run_data_connection<S: RexStream>(rt: Arc<Runtime>, reader: &mut BufReader<S>, tx: &SyncSender<Out>) {
     let (opcode, payload) = match read_ws_raw(reader, tx) {
         Ok(Some(msg)) => msg,
         _ => return,
@@ -539,7 +641,8 @@ fn run_data_connection<R: Read>(rt: Arc<Runtime>, reader: &mut BufReader<R>, tx:
         reject_data(tx, 0x07);
         return;
     }
-    let (frame_tx, frame_rx) = channel::<Frame>();
+    let overflow = Arc::new(AtomicBool::new(false));
+    let (frame_tx, frame_rx) = sync_channel::<Frame>(DATA_QUEUE);
     let client_id = {
         let mut st = rt.state.lock();
         if !st.sessions.iter().any(|s| s.id == ticket.session) {
@@ -553,7 +656,7 @@ fn run_data_connection<R: Read>(rt: Arc<Runtime>, reader: &mut BufReader<R>, tx:
             return;
         }
         let cid = st.id();
-        st.clients.insert(cid, Client { name: "rex-data".into(), tx: frame_tx });
+        st.clients.insert(cid, Client { name: "rex-data".into(), tx: FrameTx::Bounded(frame_tx, overflow.clone()) });
         st.attach(cid, ticket.block);
         cid
     };
@@ -572,14 +675,21 @@ fn run_data_connection<R: Read>(rt: Arc<Runtime>, reader: &mut BufReader<R>, tx:
     welcome.extend_from_slice(&[0, 0, 0]);
     welcome.extend_from_slice(&grace_ms.to_le_bytes());
     welcome.extend_from_slice(&nonce.to_le_bytes());
-    let _ = tx.send(Out::Binary(welcome));
+    let _ = tx.try_send(Out::Binary(welcome));
 
     let stop = Arc::new(AtomicBool::new(false));
     let relay_stop = stop.clone();
     let relay_tx = tx.clone();
+    let stream_dup = reader.get_ref().dup().ok();
     let relay = thread::Builder::new().name("rex-data".into()).spawn(move || {
         let mut sent_theme = false;
         while !relay_stop.load(Ordering::SeqCst) {
+            if overflow.load(Ordering::SeqCst) {
+                if let Some(stream) = &stream_dup {
+                    stream.shutdown_both();
+                }
+                break;
+            }
             let frame = match frame_rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(frame) => frame,
                 Err(RecvTimeoutError::Timeout) => continue,
@@ -588,21 +698,29 @@ fn run_data_connection<R: Read>(rt: Arc<Runtime>, reader: &mut BufReader<R>, tx:
             let Ok(Some(msg)) = crate::proto::read_frame::<_, ServerMsg>(&mut &frame[..]) else {
                 continue;
             };
-            match msg {
+            let ok = match msg {
                 ServerMsg::Snapshot { data, cols, rows, .. } => {
-                    send_stream_bytes(&relay_tx, &data);
-                    send_apc(&relay_tx, nonce, &resize_apc(cols, rows));
-                    if !sent_theme {
-                        send_apc(&relay_tx, nonce, &theme_apc());
-                        sent_theme = true;
+                    let mut ok = send_stream_bytes(&relay_tx, &data)
+                        && send_apc(&relay_tx, nonce, &resize_apc(cols, rows));
+                    if ok && !sent_theme {
+                        ok = send_apc(&relay_tx, nonce, &theme_apc());
+                        sent_theme = ok;
                     }
+                    ok
                 }
                 ServerMsg::Output { data, .. } => send_stream_bytes(&relay_tx, &data),
                 ServerMsg::Resized { cols, rows, .. } => send_apc(&relay_tx, nonce, &resize_apc(cols, rows)),
                 ServerMsg::Event { event: PaneEvent::Exited { code }, .. } => {
-                    send_apc(&relay_tx, nonce, &json!({ "type": "child_exited", "exit_code": code }));
+                    send_apc(&relay_tx, nonce, &json!({ "type": "child_exited", "exit_code": code }))
                 }
-                _ => {}
+                _ => true,
+            };
+            if !ok {
+                // A slow or stalled reader must not hold memory or the pane.
+                if let Some(stream) = &stream_dup {
+                    stream.shutdown_both();
+                }
+                break;
             }
         }
     });
@@ -622,7 +740,7 @@ fn run_data_connection<R: Read>(rt: Arc<Runtime>, reader: &mut BufReader<R>, tx:
     st.drop_client(client_id);
 }
 
-fn read_ws_message<R: Read>(reader: &mut R, tx: &Sender<Out>) -> io::Result<Option<String>> {
+fn read_ws_message<R: Read>(reader: &mut R, tx: &SyncSender<Out>) -> io::Result<Option<String>> {
     let mut message: Option<Vec<u8>> = None;
     loop {
         let Some((fin, opcode, payload)) = read_ws_frame(reader)? else {
@@ -631,7 +749,7 @@ fn read_ws_message<R: Read>(reader: &mut R, tx: &Sender<Out>) -> io::Result<Opti
         match opcode {
             8 => return Ok(None),
             9 => {
-                let _ = tx.send(Out::Pong(payload));
+                let _ = tx.try_send(Out::Pong(payload));
             }
             10 => {}
             1 | 2 => {
@@ -639,7 +757,7 @@ fn read_ws_message<R: Read>(reader: &mut R, tx: &Sender<Out>) -> io::Result<Opti
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected data frame"));
                 }
                 if payload.len() > MAX_MESSAGE {
-                    let _ = tx.send(Out::Close(1009));
+                    let _ = tx.try_send(Out::Close(1009));
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "message too large"));
                 }
                 let mut buf = payload;
@@ -653,7 +771,7 @@ fn read_ws_message<R: Read>(reader: &mut R, tx: &Sender<Out>) -> io::Result<Opti
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected continuation"));
                 };
                 if buf.len() + payload.len() > MAX_MESSAGE {
-                    let _ = tx.send(Out::Close(1009));
+                    let _ = tx.try_send(Out::Close(1009));
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "message too large"));
                 }
                 buf.extend_from_slice(&payload);
@@ -663,7 +781,7 @@ fn read_ws_message<R: Read>(reader: &mut R, tx: &Sender<Out>) -> io::Result<Opti
                 }
             }
             _ => {
-                let _ = tx.send(Out::Close(1002));
+                let _ = tx.try_send(Out::Close(1002));
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "unknown opcode"));
             }
         }
@@ -691,7 +809,9 @@ fn read_ws_frame<R: Read>(reader: &mut R) -> io::Result<Option<(bool, u8, Vec<u8
         return Err(io::Error::new(io::ErrorKind::InvalidData, "extensions were not negotiated"));
     }
     let opcode = head[0] & 0x0f;
-    let masked = head[1] & 0x80 != 0;
+    if head[1] & 0x80 == 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "client frames must be masked"));
+    }
     let mut len = u64::from(head[1] & 0x7f);
     if len == 126 {
         let mut b = [0u8; 2];
@@ -706,15 +826,11 @@ fn read_ws_frame<R: Read>(reader: &mut R) -> io::Result<Option<(bool, u8, Vec<u8
         return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
     }
     let mut mask = [0u8; 4];
-    if masked {
-        reader.read_exact(&mut mask)?;
-    }
+    reader.read_exact(&mut mask)?;
     let mut data = vec![0u8; len as usize];
     reader.read_exact(&mut data)?;
-    if masked {
-        for (i, b) in data.iter_mut().enumerate() {
-            *b ^= mask[i % 4];
-        }
+    for (i, b) in data.iter_mut().enumerate() {
+        *b ^= mask[i % 4];
     }
     Ok(Some((fin, opcode, data)))
 }
@@ -1318,6 +1434,12 @@ fn view_event(rt: &Arc<Runtime>, st: &State, sid: SessionId) -> Option<(SessionI
 }
 
 impl Runtime {
+    fn close_open(&self) {
+        for stream in self.open.lock().values() {
+            stream.shutdown();
+        }
+    }
+
     fn broadcast_event(&self, session: SessionId, event: Value) {
         let conns: Vec<Arc<Conn>> = self.conns.lock().values().cloned().collect();
         for conn in conns {
@@ -1336,7 +1458,7 @@ impl Runtime {
                     }
                 }
             });
-            let _ = conn.tx.send(Out::Text(message.to_string()));
+            let _ = conn.tx.try_send(Out::Text(message.to_string()));
         }
     }
 }
@@ -1812,12 +1934,17 @@ fn handle_block_method(rt: &Arc<Runtime>, conn: &Arc<Conn>, payload: Value) -> R
             .get("columns")
             .or_else(|| args.get("cols"))
             .and_then(Value::as_u64)
-            .ok_or_else(|| bad_request("columns is required"))? as u16;
-        let rows = args.get("rows").and_then(Value::as_u64).ok_or_else(|| bad_request("rows is required"))? as u16;
+            .ok_or_else(|| bad_request("columns is required"))?
+            .clamp(2, 1000) as u16;
+        let rows = args
+            .get("rows")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| bad_request("rows is required"))?
+            .clamp(1, 500) as u16;
         let Some(pane) = st.panes.get_mut(&bid) else {
             return Err(not_found("block not found"));
         };
-        apply_size(pane, cols.clamp(2, 1000), rows.clamp(1, 500));
+        apply_size(pane, cols, rows);
         return Ok(json!({}));
     }
     if matches!(method, "set_theme" | "com.superlogical.terminal.set_theme") {

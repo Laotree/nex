@@ -18,7 +18,7 @@ fn pipeline(total: usize, chunk: usize, subscribers: usize) -> (f64, usize) {
     let mut readers = Vec::new();
     for c in 0..subscribers {
         let (tx, rx) = channel::<Frame>();
-        emu_tx.send(EmuCmd::Attach { client: c as ClientId, tx }).unwrap();
+        emu_tx.send(EmuCmd::Attach { client: c as ClientId, tx: FrameTx::Unbounded(tx) }).unwrap();
         let expect = data.len();
         readers.push(thread::spawn(move || {
             let mut got = 0usize;

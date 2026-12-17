@@ -637,6 +637,98 @@ fn rex_terminal_data_stream_and_key_input() {
 }
 
 #[test]
+fn rex_tcp_rejects_browser_origin() {
+    let h = test_server(vec!["127.0.0.1:0".into()]);
+    let addr = h.rex_endpoints[0].clone();
+    for (path, protocol) in [("/api/control", PROTOCOL), ("/api/data", "rex.data.terminal.v1")] {
+        let mut stream = TcpStream::connect(&addr).unwrap();
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+        let request = format!(
+            "GET {path} HTTP/1.1\r\nHost: rex\r\nOrigin: https://example.invalid\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8(head).unwrap();
+        assert!(head.starts_with("HTTP/1.1 403"), "{head}");
+    }
+    let mut ok = Ws::connect(&addr);
+    assert_eq!(ok.req("session.list", Value::Null)["sessions"], json!([]));
+    h.shutdown();
+}
+
+#[test]
+fn rex_rejects_unmasked_client_frames() {
+    let h = test_server(vec!["127.0.0.1:0".into()]);
+    let addr = h.rex_endpoints[0].clone();
+    let mut ws = Ws::connect(&addr);
+    ws.stream.write_all(&[0x81, 2, b'{', b'}']).unwrap();
+    assert!(ws.read_frame().is_none());
+    h.shutdown();
+}
+
+#[test]
+fn rex_resize_clamps_large_values() {
+    let h = test_server(vec!["127.0.0.1:0".into()]);
+    let addr = h.rex_endpoints[0].clone();
+    let mut rex = Ws::connect(&addr);
+    let created = rex.req(
+        "session.create",
+        json!({
+            "label": "resize",
+            "initial_windows": [{
+                "layout": { "block": { "options": { "command": shell_command("sleep 30") } } }
+            }]
+        }),
+    );
+    let sid = created["session_id"].as_str().unwrap().to_owned();
+    let bid = created["initial_windows"][0]["block_ids"][0].as_str().unwrap().to_owned();
+    rex.req(
+        "block.method",
+        json!({
+            "session_id": sid,
+            "block_id": bid,
+            "method": "resize",
+            "args": { "columns": 65536, "rows": 70000 }
+        }),
+    );
+    let size = rex.req(
+        "block.method",
+        json!({ "session_id": sid, "block_id": bid, "method": "size", "args": {} }),
+    );
+    assert_eq!(size, json!({ "cols": 1000, "rows": 500 }));
+    h.shutdown();
+}
+
+#[test]
+fn rex_shutdown_closes_open_connections() {
+    let h = test_server(vec!["127.0.0.1:0".into()]);
+    let addr = h.rex_endpoints[0].clone();
+    let mut rex = Ws::connect(&addr);
+    let mut idle = TcpStream::connect(&addr).unwrap();
+    let _ = idle.set_read_timeout(Some(Duration::from_secs(10)));
+    thread::sleep(Duration::from_millis(100));
+    h.shutdown();
+    assert!(rex.read_frame().is_none());
+    let mut byte = [0u8; 1];
+    assert_eq!(idle.read(&mut byte).unwrap_or(0), 0);
+}
+
+#[test]
+fn bounded_frame_queue_drops_and_marks_overflow() {
+    let (tx, _rx) = sync_channel::<Frame>(1);
+    let overflow = Arc::new(AtomicBool::new(false));
+    let sink = FrameTx::Bounded(tx, overflow.clone());
+    assert!(sink.send(Arc::new(vec![1])));
+    assert!(!sink.send(Arc::new(vec![2])));
+    assert!(overflow.load(Ordering::SeqCst));
+}
+
+#[test]
 fn rex_wire_helpers() {
     assert_eq!(ws_accept("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
     assert_eq!(parse_id("session", &id_of("session", 42)), Some(42));
