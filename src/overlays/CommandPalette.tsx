@@ -19,6 +19,7 @@ import { setSetting, settings } from "../state/settings";
 import { newTabWithShell, shellChoices } from "../state/shell";
 import { builtInThemes } from "../state/themes";
 import { closeOverlay, overlay, terminalRef, type PalettePage } from "../state/ui";
+import { answerPrompt, pluginPrompt } from "../state/plugins";
 import { Icon } from "../ui";
 import { EmptyRow, Keycap, PanelFrame, PanelHeader, PanelRow, PanelSearch, shortcutLabel } from "../ui";
 import { shortPath, tabTitle } from "../workspace/titles";
@@ -62,6 +63,10 @@ export function CommandPalette() {
     untracked(() => {
       selected.set(0);
       if (p.kind === "renameTab") query.set("");
+      else if (p.kind === "plugin") {
+        const pr = pluginPrompt();
+        query.set(pr?.kind === "input" ? (pr.value ?? "") : "");
+      }
       else if (p.kind === "goToDirectory") {
         query.set(p.insert ? "" : withSlash(shortPath(paneInfo(p.pane)?.cwd ?? "")));
         loadDir(p.pane, paneInfo(p.pane)?.cwd ?? null);
@@ -119,6 +124,21 @@ export function CommandPalette() {
       }
       case "goToDirectory":
         return dirRows(p.pane, p.insert, q);
+      case "plugin": {
+        // A plugin's rex.ui.pick or rex.ui.input.
+        const pr = pluginPrompt();
+        if (!pr || pr.id !== p.id) return [];
+        if (pr.kind === "input") {
+          return [{ key: "submit", label: q ? `“${q}”` : pr.title, trailingReturn: true, run: () => answerPrompt(q) }];
+        }
+        return fuzzyFilter(q, pr.items, (it) => `${it.title} ${it.subtitle ?? ""}`).map(({ item, match }) => ({
+          key: `p-${item.id}`,
+          label: item.title,
+          matches: match.indices.filter((i) => i < item.title.length),
+          detail: item.subtitle,
+          run: () => answerPrompt(pr.multiple ? [item.value] : item.value),
+        }));
+      }
       case "theme":
         return themeRows(q);
       case "newTabShell":
@@ -339,6 +359,10 @@ export function CommandPalette() {
     if (p.kind === "renameSession") return sessions().find((s) => s.id === p.session)?.name ?? "Session name";
     if (p.kind === "renamePane") return paneInfo(p.pane)?.name ?? paneInfo(p.pane)?.title ?? "Pane name";
     if (p.kind === "goToDirectory") return "~/";
+    if (p.kind === "plugin") {
+      const pr = pluginPrompt();
+      return pr?.placeholder ?? pr?.title ?? "";
+    }
     return PAGE_TITLE[p.kind] ?? "";
   };
 

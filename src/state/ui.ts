@@ -21,7 +21,8 @@ export type PalettePage =
   | { kind: "theme" }
   | { kind: "moveToTab"; pane: number }
   | { kind: "newTabShell" }
-  | { kind: "defaultShell" };
+  | { kind: "defaultShell" }
+  | { kind: "plugin"; id: number };
 
 export const overlay = signal<Overlay>(null);
 

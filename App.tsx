@@ -9,7 +9,8 @@ import { Window, type WindowRef } from "nsh/desktop";
 import { currentSession, currentSessionId, modelReceived, reconcileSession, sessions, startRex, status, tabOfPane } from "./src/nex/client";
 import * as A from "./src/nex/actions";
 import { applyAppearance } from "./src/state/appearance";
-import { commands, keysOf, setFullScreenToggle, setNoticeDismiss } from "./src/state/commands";
+import { commands, keysOf, pluginCommands, pluginOnlyBinds, setFullScreenToggle, setNoticeDismiss } from "./src/state/commands";
+import { cancelPromptIfLeft, runPluginAction, startPlugins } from "./src/state/plugins";
 import { recordingShortcut } from "./src/state/ui";
 import { startNotifications } from "./src/state/notify";
 import { startUpdates } from "./src/state/updates";
@@ -68,11 +69,14 @@ function showPane(pane: number) {
 function bindShortcuts() {
   effect(() => {
     settings().shortcuts;
+    // Rex plugins' keys come after Nex's: a key Nex has stays Nex's.
+    const fromPlugins = pluginCommands();
+    const loose = pluginOnlyBinds();
     // Settings is recording a shortcut: the recorder takes every key.
     if (recordingShortcut() !== null) return;
     untracked(() => {
       const table: Record<string, (e: { keystroke: string }) => void> = {};
-      for (const c of commands) {
+      for (const c of [...commands, ...fromPlugins]) {
         for (const k of keysOf(c)) {
           // The first command bound to a key performs it.
           if (table[k]) continue;
@@ -81,6 +85,9 @@ function bindShortcuts() {
             c.run();
           };
         }
+      }
+      for (const b of loose) {
+        if (!table[b.key]) table[b.key] = () => runPluginAction(b.action);
       }
       for (const [k, run] of Object.entries(table)) {
         try {
@@ -224,6 +231,12 @@ function App() {
   bindShortcuts();
   startNotifications(showPane);
   startRex();
+  startPlugins();
+  // A plugin's picker closed without a choice: the plugin hears "cancelled".
+  effect(() => {
+    overlay();
+    untracked(cancelPromptIfLeft);
+  });
   startDemo();
   startShellSync();
   startUpdates();

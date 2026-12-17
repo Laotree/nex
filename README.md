@@ -43,6 +43,17 @@ Nex then updates itself.
 - **Themes**: built-in ones, a theme editor, and your Ghostty or iTerm2 themes.
 - **Ghostty's terminal engine** inside.
 
+## Plugins
+
+Nex runs the action plugins from the [Rex plugin marketplace](https://rexpluginmarketplace.com/), such as DiffDeck and Linear. Put a plugin in `~/.config/nex/plugins/` (on Windows, `%APPDATA%\nex\plugins\`) and load it from `~/.config/nex/init.lua`, as the plugin's page shows for Rex:
+
+```sh
+git clone https://github.com/sab1tm/rex-diffdeck ~/.config/nex/plugins/diffdeck
+echo 'require("plugins.diffdeck").setup()' >> ~/.config/nex/init.lua
+```
+
+Then choose Reload Plugins in the Command Palette. The plugin's actions appear in the Command Palette. Settings ▸ Plugins lists what loaded and any errors. A Rex window opens as a tab in Nex. Plugins that need the `rex` command or Rex's server (Revyl, Tuist, rex-crew) don't work yet.
+
 ## Shortcuts
 
 | Action | macOS | Windows / Linux |

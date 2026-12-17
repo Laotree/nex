@@ -12,6 +12,7 @@ mod children;
 mod draw;
 mod keys;
 mod paint;
+mod plugins;
 mod stats;
 mod store;
 mod superkeys;
@@ -126,6 +127,42 @@ impl Nex {
     /// outside demo mode (scripts/demo.sh and demo.ps1 set it).
     pub fn demo() -> Option<String> {
         std::env::var("NEX_DEMO").ok().filter(|p| !p.is_empty())
+    }
+
+    /// Loads the Rex plugins (`~/.config/nex/init.lua`, which requires
+    /// what's in `plugins/`) on a thread of their own, or reloads them, and
+    /// calls `listener` with their events: `{ type: "state", configDir,
+    /// init, installed, actions, binds, errors }` after each load, `{ type:
+    /// "host", id, kind, params }` for what only the app can do (answer with
+    /// `pluginReply`), `{ type: "error", action, message }` and `{ type:
+    /// "log", level, message }`.
+    pub fn start_plugins(#[args(event)] listener: Callback<JsonValue>, _cx: &mut ModuleCx) -> Stop {
+        use futures_util::StreamExt;
+        let (tx, mut rx) = futures_channel::mpsc::unbounded::<JsonValue>();
+        plugins::start(tx);
+        let task = spawn(async move {
+            while let Some(e) = rx.next().await {
+                listener.post(e);
+            }
+        });
+        Stop::new(move || drop(task))
+    }
+
+    /// Loads the plugins again (after editing init.lua).
+    pub fn reload_plugins() {
+        plugins::reload();
+    }
+
+    /// Runs plugin action `name` with `ctx` (`{ session_id, window_id,
+    /// block_id }`); a failure arrives as an `error` event.
+    pub fn run_plugin_action(name: String, ctx: JsonValue) {
+        plugins::run(name, ctx, JsonValue::Object(Default::default()));
+    }
+
+    /// Answers host call `id`: `{ value }`, or `{ error }` (`"cancelled"`
+    /// when the person backed out).
+    pub fn plugin_reply(id: f64, answer: JsonValue) {
+        plugins::reply(id as u64, answer);
     }
 
     /// This build's version.

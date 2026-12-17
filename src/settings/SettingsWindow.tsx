@@ -14,6 +14,7 @@ import { AdvancedFontPage, TerminalPage } from "./TerminalPage";
 import { ShortcutsPage, shortcutsMenu } from "./ShortcutsPage";
 import { NotificationsPage, StatusPage } from "./NotificationsPages";
 import { DeveloperPage } from "./DeveloperPage";
+import { PluginsPage } from "./PluginsPage";
 import { GeneralPage } from "./GeneralPage";
 
 type Tone = Parameters<typeof AppIcon>[0]["tone"];
@@ -42,10 +43,11 @@ export const PAGES: PageDef[] = [
   { id: "status:blocked", title: "Blocked", icon: "bell", tone: "notifications", parent: "notifications" },
   { id: "status:error", title: "Error", icon: "bell", tone: "notifications", parent: "notifications" },
   { id: "status:done", title: "Done", icon: "bell", tone: "notifications", parent: "notifications" },
+  { id: "plugins", title: "Plugins", icon: "plug", tone: "developer", keywords: "rex lua plugin marketplace init.lua actions extensions" },
   { id: "developer", title: "Developer", icon: "hammer", tone: "developer", keywords: "diagnostics debug version" },
 ];
 
-const GROUPS = [["general"], ["interface", "themes"], ["terminal", "shortcuts", "notifications"], ["developer"]];
+const GROUPS = [["general"], ["interface", "themes"], ["terminal", "shortcuts", "notifications"], ["plugins", "developer"]];
 
 /** Back/forward history of the pages visited. */
 const history = signal<string[]>([]);
@@ -158,6 +160,7 @@ function Page() {
       {id() === "shortcuts" ? <ShortcutsPage /> : null}
       {id() === "notifications" ? <NotificationsPage /> : null}
       {id().startsWith("status:") ? <StatusPage kind={id().slice(7) as any} /> : null}
+      {id() === "plugins" ? <PluginsPage /> : null}
       {id() === "developer" ? <DeveloperPage /> : null}
     </>
   );

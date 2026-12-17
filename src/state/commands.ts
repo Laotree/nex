@@ -15,8 +15,9 @@ import { canInstallUpdate, checkForUpdates, installUpdate } from "./updates";
 import { requestClosePane, requestCloseSession, requestCloseTab } from "./closing";
 import { shellChoices } from "./shell";
 import { setSidebarVisible, sidebarOpen } from "../workspace/Sidebar";
+import { pluginActions, pluginState, reloadPlugins, runPluginAction } from "./plugins";
 
-export type CommandGroup = "Window" | "App" | "Session" | "Tab" | "Pane" | "Find" | "View" | "Edit";
+export type CommandGroup = "Window" | "App" | "Session" | "Tab" | "Pane" | "Find" | "View" | "Edit" | "Plugins";
 
 export interface Command {
   id: string;
@@ -88,6 +89,7 @@ export const commands: Command[] = [
   { id: "app.dismissNotice", title: "Dismiss Notice", group: "App", mac: ["cmd+shift+."], palette: false, run: () => dismissNotices() },
   { id: "app.defaultShell", title: "Choose Default Shell...", group: "App", palette: true, page: true, keywords: "powershell pwsh nushell nu cmd", enabled: () => shellChoices().length > 0, run: () => openPalette({ kind: "defaultShell" }) },
   { id: "app.changeShortcut", title: "Change Shortcut...", group: "App", palette: true, run: () => openSettings("shortcuts") },
+  { id: "app.reloadPlugins", title: "Reload Plugins", group: "App", palette: true, keywords: "rex lua init.lua", run: () => reloadPlugins() },
   // Session
   { id: "session.new", title: "New Session", group: "Session", mac: ["cmd+shift+n"], other: ["ctrl+shift+n"], palette: true, run: () => A.newSession() },
   { id: "session.change", title: "Change Session...", group: "Session", mac: ["cmd+k"], other: ["ctrl+shift+k"], palette: true, page: true, keywords: "switch", run: () => overlay.set({ kind: "switcher" }) },
@@ -415,10 +417,36 @@ export const paletteOrder = [
     "session.close",
 ];
 
+/** Rex plugins' actions as commands: listed in the palette (under their
+ * own titles, "Linear: Start an Issue"), with the keys the plugin bound. */
+export const pluginCommands = computed((): Command[] => {
+  const binds = pluginState()?.binds ?? [];
+  return pluginActions().map((a) => {
+    const keys = binds.filter((b) => b.action === a.name).map((b) => b.key);
+    return {
+      id: `plugin.${a.name}`,
+      title: a.title,
+      group: "Plugins",
+      mac: keys,
+      other: keys,
+      palette: true,
+      keywords: [a.keywords, a.category, a.plugin, a.description].filter(Boolean).join(" "),
+      run: () => runPluginAction(a.name),
+    };
+  });
+});
+
+/** Keys plugins bound to functions or hidden actions, which no command
+ * lists. */
+export const pluginOnlyBinds = computed(() => {
+  const listed = new Set(pluginActions().map((a) => a.name));
+  return (pluginState()?.binds ?? []).filter((b) => !listed.has(b.action));
+});
+
 export const paletteCommands = computed(() => {
   const first = paletteOrder.map((id) => commandsById.get(id)!).filter(Boolean);
   const rest = commands.filter((c) => c.palette !== false && !paletteOrder.includes(c.id) && c.id !== "app.commandPalette");
-  return [...first, ...rest].filter((c) => !c.enabled || c.enabled());
+  return [...first, ...rest, ...pluginCommands()].filter((c) => !c.enabled || c.enabled());
 });
 
 export function label(keystroke: string): string {
