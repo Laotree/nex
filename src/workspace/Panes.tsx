@@ -78,6 +78,9 @@ function PaneCard(props: {
   /** Points its header keeps clear at the start (macOS's traffic lights
    * over the window's top left pane); it keeps its header then. */
   leadingInset?: number;
+  /** Its header is part of the window's top edge (a top row pane, the
+   * panes starting at the window's top): its free space drags the window. */
+  titleBar?: boolean;
   /** A press on the header that may become a drag (docking the pane). */
   onDragStart?: (pane: number, title: string, at: { x: number; y: number }) => void;
   /** The header's drag ended at `at` (page points): drop the pane there. */
@@ -190,25 +193,34 @@ function PaneCard(props: {
             opacity: !focused() && multi() && settings().fadeInactive.startsWith("surface") ? 0.75 : 1,
           }}
           testID="pane-header"
+          // At the window's top the header is its title bar: the free space
+          // around the title and the buttons (the traffic lights' corner
+          // too) drags the window, a click there still focuses the pane.
+          windowDrag={props.titleBar ? true : undefined}
           onPress={() => A.focusPane(props.id)}
-          onPressDown={(e: any) => {
-            const p = e?.pagePosition ?? e?.position;
-            if (p && multi()) props.onDragStart?.(props.id, paneTitle(info()), { x: p.x, y: p.y });
-          }}
-          // The drag's own end says where it was released (mouse moves need
-          // not reach the area while a button is held).
-          onPanStart={(e) => {
-            if (multi()) props.onDragStart?.(props.id, paneTitle(info()), e.origin);
-          }}
-          onPanEnd={(e) => {
-            if (!e.cancelled) props.onDragEnd?.({ x: e.origin.x + e.translation.x, y: e.origin.y + e.translation.y });
-          }}
           onContextMenu={() => terminalMenu(props.id, !!selectedPanes()[props.id])}
         >
-          {/* The title: what the header drags by, lit on hover (Rex). */}
+          {/* The title: what the pane drags by (elsewhere, Super-drag on the
+              terminal), lit on hover (Rex). A lone pane has nowhere to go:
+              its title drags the window as the rest of the header does. */}
           <View
+            testID="pane-title"
             class={`flex-row items-center gap-1.5 h-6 px-1.5 -ml-1.5 rounded-[6px] shrink ${multi() ? (glassOn() ? "hover:bg-glass-hover" : "hover:bg-tab-hover") : ""}`}
             style={colorTransition()}
+            windowDrag={multi() ? false : props.titleBar ? true : undefined}
+            onPress={() => A.focusPane(props.id)}
+            onPressDown={(e: any) => {
+              const p = e?.pagePosition ?? e?.position;
+              if (p && multi()) props.onDragStart?.(props.id, paneTitle(info()), { x: p.x, y: p.y });
+            }}
+            // The drag's own end says where it was released (mouse moves need
+            // not reach the area while a button is held).
+            onPanStart={(e) => {
+              if (multi()) props.onDragStart?.(props.id, paneTitle(info()), e.origin);
+            }}
+            onPanEnd={(e) => {
+              if (!e.cancelled) props.onDragEnd?.({ x: e.origin.x + e.translation.x, y: e.origin.y + e.translation.y });
+            }}
           >
             <Icon name="terminal" size={13} tone="foreground" />
             <TitleLabel fit class="shrink" parts={paneTitleParts(info())} />
@@ -333,7 +345,7 @@ function Divider(props: { d: DividerRect; onDragStart: (d: DividerRect, at: numb
   );
 }
 
-export function PaneArea(props: { windowControls: boolean; leadingInset?: number }) {
+export function PaneArea(props: { windowControls: boolean; leadingInset?: number; titleBar?: boolean }) {
   const size = signal({ w: 0, h: 0 });
   const drag = signal<{ d: DividerRect; start: number; shares: number[] } | null>(null);
   // Docking: a pane dragged by its header onto another pane's edge (beside
@@ -478,6 +490,8 @@ export function PaneArea(props: { windowControls: boolean; leadingInset?: number
               // The pane at the top right holds the window's buttons in its
               // header (the sidebar layout, off macOS).
               windowControls={props.windowControls && (z() ? true : (r()?.y ?? 1) === 0 && (r()?.x ?? 0) + (r()?.w ?? 0) >= size().w - 1)}
+              // The top row's headers are the window's title bar.
+              titleBar={!!props.titleBar && (!!z() || (r()?.y ?? 1) === 0)}
               // The pane at the top left keeps clear of macOS's traffic lights.
               leadingInset={(props.leadingInset ?? 0) > 0 && (z() || ((r()?.y ?? 1) === 0 && (r()?.x ?? 1) === 0)) ? props.leadingInset : 0}
             />

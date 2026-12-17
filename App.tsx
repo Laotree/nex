@@ -166,6 +166,7 @@ function Workspace() {
                 with the sidebar hidden (Compact), both are the panes'. */}
             <PaneArea
               windowControls={(layoutMode() === "left" || !sidebarOpen()) && ownWindowControls}
+              titleBar
               leadingInset={layoutMode() === "right" || !sidebarOpen() ? trafficLightsInset : 0}
             />
             <Onboarding />
@@ -180,7 +181,7 @@ function Workspace() {
             style={compactPanes() ? undefined : { paddingLeft: 8, paddingRight: 8, paddingTop: 8 }}
           >
             <View class="flex-1">
-              <PaneArea windowControls={ownWindowControls} leadingInset={trafficLightsInset} />
+              <PaneArea windowControls={ownWindowControls} leadingInset={trafficLightsInset} titleBar />
               <Onboarding />
             </View>
           </View>
