@@ -3,6 +3,7 @@
 //! ```text
 //! nexd                 run in the foreground
 //! nexd --listen ADDR   listen on ADDR (default 127.0.0.1:0, a free port)
+//! nexd --rex-listen EP also accept Rex clients on EP (`unix://PATH` or `HOST:PORT`)
 //! nexd --status        say whether a server runs, and where
 //! nexd --stop          ask the running server to stop (its programs end)
 //! ```
@@ -30,6 +31,12 @@ fn main() {
                 let s = args.get(i).cloned().unwrap_or_else(|| usage());
                 config.shell = Some(s.split_whitespace().map(str::to_owned).collect());
             }
+            "--rex-listen" => {
+                i += 1;
+                let endpoint = args.get(i).cloned().unwrap_or_else(|| usage());
+                config.rex_listen.push(endpoint);
+            }
+            "--rex-allow-anonymous" => config.rex_allow_anonymous = true,
             "--no-session" => config.initial_session = false,
             "--detach-child" => {}
             "--status" => return status(),
@@ -60,18 +67,27 @@ fn main() {
         }
     };
     eprintln!("nexd {} listening on {}", server::VERSION, handle.address());
+    for endpoint in &handle.rex_endpoints {
+        eprintln!("nexd rex control listening on {endpoint}");
+    }
     handle.wait();
 }
 
 fn usage() -> ! {
-    eprintln!("usage: nexd [--listen ADDR] [--shell CMD] [--no-session] | --status | --stop | --version");
+    eprintln!(
+        "usage: nexd [--listen ADDR] [--rex-listen ENDPOINT]... [--rex-allow-anonymous] [--shell CMD] [--no-session] | --status | --stop | --version"
+    );
+    eprintln!("  --rex-listen takes unix://PATH or HOST:PORT; non-loopback TCP needs --rex-allow-anonymous");
     std::process::exit(2);
 }
 
 fn status() {
     match paths::read_endpoint() {
         Some(ep) if std::net::TcpStream::connect(&ep.address).is_ok() => {
-            println!("running at {} (pid {}, version {})", ep.address, ep.pid, ep.version)
+            println!("running at {} (pid {}, version {})", ep.address, ep.pid, ep.version);
+            for endpoint in &ep.rex_listeners {
+                println!("rex control: {endpoint}");
+            }
         }
         _ => {
             println!("not running");

@@ -6,6 +6,7 @@
 - On macOS, more than about eighty panes can be open at once; new ones failed with "dup of fd 253 failed".
 - Focus Pane Left, Right, Up and Down go around: past the tab's edge comes the pane at the opposite one.
 - Activity no longer shows in pane headers or on the tabs' icons. The sidebar still shows it, and "Show activity in the sidebar" turns it off.
+- `nexd --rex-listen` accepts Rex clients (`unix://PATH` or loopback `HOST:PORT`), sharing Nex sessions, tabs, panes and terminal streams with the `rex` CLI and Rex app. Non-loopback TCP requires `--rex-allow-anonymous`.
 
 ## 0.1.1
 

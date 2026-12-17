@@ -24,7 +24,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use parking_lot::Mutex;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-use crate::emu::{EmuEvent, Emulator};
+use crate::emu::{EmuEvent, Emulator, TextFormat};
 use crate::layout;
 use crate::osc::{Osc, OscScanner};
 use crate::paths::{self, Endpoint};
@@ -46,6 +46,10 @@ pub struct ServerConfig {
     pub scrollback: usize,
     /// Start one session when none exists.
     pub initial_session: bool,
+    /// Rex control endpoints: `unix://PATH` or `HOST:PORT`.
+    pub rex_listen: Vec<String>,
+    /// Allow Rex control on non-loopback TCP listeners.
+    pub rex_allow_anonymous: bool,
 }
 
 impl Default for ServerConfig {
@@ -57,6 +61,8 @@ impl Default for ServerConfig {
             shell: None,
             scrollback: 10_000,
             initial_session: true,
+            rex_listen: Vec::new(),
+            rex_allow_anonymous: false,
         }
     }
 }
@@ -160,6 +166,7 @@ enum EmuCmd {
     Detach { client: ClientId },
     Resize { cols: u16, rows: u16 },
     Clear { screen: bool },
+    Format { format: TextFormat, reply: Sender<Result<String, String>> },
 }
 
 struct Pane {
@@ -954,6 +961,9 @@ fn pane_emulator(
                 let frame = encode(&ServerMsg::Snapshot { pane, cols: emu.cols(), rows: emu.rows(), data });
                 subscribers.retain(|_, tx| tx.send(frame.clone()).is_ok());
             }
+            EmuCmd::Format { format, reply } => {
+                let _ = reply.send(Ok(emu.format(format)));
+            }
             EmuCmd::Output(mut chunk) => {
                 // Take whatever else is queued, so a burst is one write.
                 while chunk.len() < 256 * 1024 {
@@ -996,6 +1006,9 @@ fn handle_other(pane: PaneId, emu: &mut Emulator, subscribers: &mut HashMap<Clie
             let data = emu.snapshot();
             let frame = encode(&ServerMsg::Snapshot { pane, cols: emu.cols(), rows: emu.rows(), data });
             subscribers.retain(|_, tx| tx.send(frame.clone()).is_ok());
+        }
+        EmuCmd::Format { format, reply } => {
+            let _ = reply.send(Ok(emu.format(format)));
         }
         EmuCmd::Output(_) => {}
     }
@@ -1114,7 +1127,10 @@ fn pane_exited(state: &Arc<Mutex<State>>, pane: PaneId, code: i32) {
 pub struct ServerHandle {
     pub state: Arc<Mutex<State>>,
     pub endpoint: Endpoint,
+    /// Rex control endpoints that are listening (`unix://PATH` or `HOST:PORT`).
+    pub rex_endpoints: Vec<String>,
     stop: Arc<AtomicBool>,
+    rex_sockets: Vec<PathBuf>,
 }
 
 impl ServerHandle {
@@ -1143,6 +1159,9 @@ impl ServerHandle {
         st.clients.clear();
         if st.config.publish_endpoint {
             paths::remove_endpoint_if(std::process::id());
+        }
+        for path in &self.rex_sockets {
+            let _ = std::fs::remove_file(path);
         }
         // Wake the accept loop.
         let _ = TcpStream::connect(&self.endpoint.address);
@@ -1174,9 +1193,23 @@ fn allow_many_files() {
 }
 
 /// Starts a server on its own threads.
-pub fn start(config: ServerConfig) -> io::Result<ServerHandle> {
+pub fn start(mut config: ServerConfig) -> io::Result<ServerHandle> {
     #[cfg(unix)]
     allow_many_files();
+    if config.rex_listen.is_empty()
+        && let Ok(value) = std::env::var("NEX_REX_LISTEN")
+    {
+        config.rex_listen = value
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+    }
+    if matches!(std::env::var("NEX_REX_ALLOW_ANONYMOUS").as_deref(), Ok("1" | "true" | "yes")) {
+        config.rex_allow_anonymous = true;
+    }
+    let rex_listen = config.rex_listen.clone();
+    let rex_allow_anonymous = config.rex_allow_anonymous;
     let listener = TcpListener::bind(&config.listen)?;
     let address = listener.local_addr()?.to_string();
     let token = config.token.clone().unwrap_or_else(random_token);
@@ -1221,11 +1254,19 @@ pub fn start(config: ServerConfig) -> io::Result<ServerHandle> {
             log::warn!("first session: {e}");
         }
     }
-    let endpoint = Endpoint { address: address.clone(), token, pid: std::process::id(), version: VERSION.into() };
+    let stop = Arc::new(AtomicBool::new(false));
+    let rex_started = rex::start(&state, &rex_listen, rex_allow_anonymous, stop.clone())?;
+    let rex_endpoints = rex_started.endpoints.clone();
+    let endpoint = Endpoint {
+        address: address.clone(),
+        token,
+        pid: std::process::id(),
+        version: VERSION.into(),
+        rex_listeners: rex_endpoints.clone(),
+    };
     if publish {
         paths::write_endpoint(&endpoint)?;
     }
-    let stop = Arc::new(AtomicBool::new(false));
 
     // Model flusher: coalesces changes into one broadcast per tick.
     {
@@ -1264,7 +1305,13 @@ pub fn start(config: ServerConfig) -> io::Result<ServerHandle> {
         })?;
     }
 
-    Ok(ServerHandle { state, endpoint, stop })
+    Ok(ServerHandle {
+        state,
+        endpoint,
+        rex_endpoints,
+        stop,
+        rex_sockets: rex_started.socket_paths,
+    })
 }
 
 fn random_token() -> String {
@@ -1371,6 +1418,7 @@ fn serve_client(state: Arc<Mutex<State>>, stream: TcpStream) {
     let _ = writer_thread.join();
 }
 
+mod rex;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

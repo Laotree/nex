@@ -14,6 +14,14 @@ use ghostty_vt::style::{Palette as GhosttyPalette, RgbColor};
 use ghostty_vt::terminal::{Event, Mode, Options, ProgressState, ScrollViewport};
 use ghostty_vt::{Terminal, snapshot};
 
+/// How terminal content is formatted for a reader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextFormat {
+    Text,
+    Html,
+    Vt,
+}
+
 /// What the emulator raised while taking output.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EmuEvent {
@@ -263,7 +271,18 @@ impl Emulator {
     /// Everything as plain text: scrollback and screen, soft wraps joined,
     /// trailing blanks trimmed.
     pub fn text(&self) -> String {
-        Formatter::new(&self.term, FormatterOptions::new().with_format(Format::Plain).with_unwrap(true).with_trim(true))
+        self.format(TextFormat::Text)
+    }
+
+    /// Everything in the requested format. Plain text joins soft wraps and
+    /// trims trailing blanks; HTML and VT keep the screen geometry.
+    pub fn format(&self, format: TextFormat) -> String {
+        let (format, unwrap, trim) = match format {
+            TextFormat::Text => (Format::Plain, true, true),
+            TextFormat::Html => (Format::Html, false, false),
+            TextFormat::Vt => (Format::Vt, false, false),
+        };
+        Formatter::new(&self.term, FormatterOptions::new().with_format(format).with_unwrap(unwrap).with_trim(trim))
             .and_then(|mut f| f.format_alloc())
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .unwrap_or_default()
@@ -298,6 +317,16 @@ mod tests {
         e.feed(b"hello\r\nworld\x1b[31m red\x1b[0m");
         let t = e.text();
         assert!(t.starts_with("hello\nworld red"), "{t:?}");
+    }
+
+    #[test]
+    fn formats_html_and_vt() {
+        let mut e = Emulator::new(20, 4, 100);
+        e.feed(b"\x1b[31mred\x1b[0m");
+        let html = e.format(TextFormat::Html);
+        assert!(html.contains("red") && html.contains("<"), "{html:?}");
+        let vt = e.format(TextFormat::Vt);
+        assert!(vt.contains("red") && vt.contains('\x1b'), "{vt:?}");
     }
 
     #[test]

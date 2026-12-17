@@ -38,6 +38,7 @@ Nex then updates itself.
 
 - **Your programs keep running** when you close the window. Open Nex again and they are where you left them.
 - **Sessions, tabs and splits** to keep each project together.
+- **Share sessions with Rex**: `nexd --rex-listen` serves the Rex control API and terminal stream, so the `rex` CLI and Rex app can use Nex sessions.
 - **Command Palette** for every action: type a few letters of its name.
 - **Agent activity**: see which coding agents are working, waiting for you or done.
 - **Themes**: built-in ones, a theme editor, and your Ghostty or iTerm2 themes.

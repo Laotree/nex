@@ -11,6 +11,9 @@ pub struct Endpoint {
     pub token: String,
     pub pid: u32,
     pub version: String,
+    /// Rex control endpoints the server listens on, when enabled.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rex_listeners: Vec<String>,
 }
 
 /// `NEX_HOME`, else the platform's local data directory, `rex-nsh`.

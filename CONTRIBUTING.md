@@ -55,7 +55,13 @@ introduction to it and its example app hot reloading, packaging for six platform
 permission (Enter answers it), a deploy. Nothing of your own sessions, paths or host name shows.
 
 Environment: `NEX_HOME` (where the server writes its endpoint), `NEX_NO_DAEMON` (never start `nexd`),
-`NEX_SHELL` (the shell new panes start), `NEX_SERVER_BIN` (where `nexd` is).
+`NEX_SHELL` (the shell new panes start), `NEX_SERVER_BIN` (where `nexd` is), `NEX_REX_LISTEN` (Rex control
+endpoints, like `nexd --rex-listen`), `NEX_REX_ALLOW_ANONYMOUS` (allow non-loopback TCP Rex listeners).
+
+`nexd --rex-listen unix://PATH` (or `HOST:PORT`, plus `--rex-allow-anonymous` for non-loopback TCP) serves the Rex
+control API and terminal data stream (`rex.data.terminal.v1`) for the `rex` CLI and Rex app. The Rex protocol has no
+transport authentication; keep TCP listeners on loopback or behind a trusted tunnel. The endpoint also appears in
+`nexd --status`.
 
 On Windows MSVC, libghostty-vt's prebuilt library links with `rust-lld` (`.cargo/config.toml`); no Zig is needed.
 
