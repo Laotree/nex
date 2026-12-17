@@ -76,6 +76,7 @@ import {
   Trash2,
   TriangleAlert,
   X,
+  Play,
 } from "nsh-icon-lucide";
 
 export const icons = {
@@ -105,6 +106,7 @@ export const icons = {
   file: File,
   gear: Settings,
   bell: Bell,
+  play: Play,
   bellOff: BellOff,
   palette: Palette,
   keyboard: Keyboard,

@@ -112,6 +112,11 @@ export interface Settings {
   showEachProcess: boolean;
   status: Record<StatusKind, StatusSettings>;
   terminalNotifications: boolean;
+  /** Notify when a shell command that ran at least `commandMinSeconds`
+   * finishes in a pane out of view (OSC 133 shell integration). */
+  commandNotifications: boolean;
+  commandMinSeconds: number;
+  commandSound: Sound;
   // Developer
   developerMode: boolean;
   terminalAnchoring: "top" | "bottom";
@@ -225,6 +230,9 @@ export const defaultSettings: Settings = {
     done: { enabled: true, showInTabs: true, systemNotification: true, playSound: true, sound: "success" },
   },
   terminalNotifications: true,
+  commandNotifications: true,
+  commandMinSeconds: 10,
+  commandSound: "ready",
   developerMode: false,
   terminalAnchoring: "top",
   shortcuts: {},

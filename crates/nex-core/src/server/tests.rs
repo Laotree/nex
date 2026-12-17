@@ -206,3 +206,29 @@ fn a_hundred_panes_fit_in_the_files_a_desktop_app_starts_with() {
     }
     h.shutdown();
 }
+
+#[cfg(unix)]
+#[test]
+fn a_marked_command_reports_its_code_and_how_long_it_ran() {
+    let h = start(ServerConfig {
+        publish_endpoint: false,
+        initial_session: false,
+        token: Some("t".into()),
+        ..ServerConfig::default()
+    })
+    .unwrap();
+    let (a, rx) = connect(&h);
+    // What a shell with OSC 133 integration prints around a command: a D
+    // without a B before it (an empty prompt line) reports nothing.
+    let script = r"printf '\033]133;D;0\007\033]133;B\007'; sleep 0.3; printf '\033]133;D;3\007'; sleep 5";
+    let cmd = vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()];
+    let id = a.request(Request::CreateSession { name: None, cwd: None, command: Some(cmd) });
+    let Reply::Session(_, _, pane) = reply(&rx, id) else { panic!() };
+    let (code, millis) = wait_for(&rx, "command finished", |m| match m {
+        ServerMsg::Event { pane: p, event: PaneEvent::CommandFinished { code, millis } } if *p == pane => Some((*code, *millis)),
+        _ => None,
+    });
+    assert_eq!(code, Some(3));
+    assert!((250..5000).contains(&millis), "{millis}");
+    h.shutdown();
+}

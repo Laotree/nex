@@ -416,6 +416,9 @@ impl Store {
                         serde_json::json!({ "type": "clipboard", "pane": pane, "text": text })
                     }
                     PaneEvent::Exited { code } => serde_json::json!({ "type": "exited", "pane": pane, "code": code }),
+                    PaneEvent::CommandFinished { code, millis } => serde_json::json!({
+                        "type": "commandFinished", "pane": pane, "code": code, "millis": millis
+                    }),
                 };
                 self.emit(json);
             }

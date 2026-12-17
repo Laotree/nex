@@ -1,12 +1,14 @@
 // What programs report becomes notices: activity (OSC 7501) per Settings ▸
 // Notifications ▸ status, program notifications (OSC 9 / 777), bells and
-// OSC 52 copies (only the focused pane's reach the clipboard). A muted tab
-// stays quiet; a pane in view gets no system notification.
+// OSC 52 copies (only the focused pane's reach the clipboard), and long
+// shell commands finishing (OSC 133 D) out of view. A muted tab stays
+// quiet; a pane in view gets no system notification or sound.
 
 import { Clipboard, Notifications } from "nsh";
 import { currentSessionId, focusedPaneId, onPaneEvent, paneInfo, tabOfPane } from "../nex/client";
 import type { PaneEvent } from "../nex/types";
 import { settings, type StatusKind } from "./settings";
+import { playSound } from "./sounds";
 import { showToast } from "./toasts";
 import { windowFocused } from "./ui";
 import { paneTitle } from "../workspace/titles";
@@ -17,13 +19,15 @@ function inView(pane: number): boolean {
 }
 
 let permissionAsked = false;
-async function system(title: string, body: string) {
+let notices = 0;
+/** `silent` when Nex plays its own chime for it. */
+async function system(title: string, body: string, silent = false) {
   try {
     if (!permissionAsked) {
       permissionAsked = true;
       await Notifications.requestPermission();
     }
-    await Notifications.show({ title, body } as any);
+    await Notifications.show({ id: `nex-${++notices}`, title, body, silent });
   } catch {
     // No notification service: in-app notices still show.
   }
@@ -44,14 +48,16 @@ export function startNotifications(showPane: (pane: number) => void) {
         if (kind !== "working" && !visible) {
           showToast({ kind: kind as any, title: `${title}: ${kind}`, body: e.message ?? where?.session.name, pane: e.pane }, 6000);
         }
-        if (s.systemNotifications && conf.systemNotification && !visible) system(`${title} — ${kind}`, e.message ?? "");
+        if (s.systemNotifications && conf.systemNotification && !visible) system(`${title} — ${kind}`, e.message ?? "", s.playSounds && conf.playSound);
+        if (conf.playSound && kind !== "working" && !visible) playSound(conf.sound);
         return;
       }
       case "notify": {
         if (!s.terminalNotifications || muted) return;
         const visible = inView(e.pane);
         if (!visible) showToast({ kind: "info", title: e.title ?? title, body: e.body, pane: e.pane }, 6000);
-        if (s.systemNotifications && !visible) system(e.title ?? title, e.body);
+        if (s.systemNotifications && !visible) system(e.title ?? title, e.body, s.playSounds);
+        if (!visible) playSound("attention");
         return;
       }
       case "bell":
@@ -60,9 +66,28 @@ export function startNotifications(showPane: (pane: number) => void) {
         // Only the pane the person is in may write the clipboard.
         if (e.pane === focusedPaneId() && windowFocused()) Clipboard.writeText(e.text);
         return;
+      case "commandFinished": {
+        if (!s.commandNotifications || muted || inView(e.pane)) return;
+        if (e.millis < s.commandMinSeconds * 1000) return;
+        const failed = e.code != null && e.code !== 0;
+        const what = `${failed ? `Failed (exit ${e.code})` : "Finished"} after ${duration(e.millis)}`;
+        showToast({ kind: failed ? "error" : "done", title, body: what, pane: e.pane }, 6000);
+        if (s.systemNotifications) system(title, what, s.playSounds);
+        playSound(failed ? "error" : s.commandSound);
+        return;
+      }
       case "exited":
         return;
     }
   });
   void showPane;
+}
+
+/** `5s`, `2m 05s`, `1h 03m`. */
+export function duration(ms: number): string {
+  const sec = Math.round(ms / 1000);
+  if (sec < 60) return `${sec}s`;
+  const m = Math.floor(sec / 60);
+  if (m < 60) return `${m}m ${String(sec % 60).padStart(2, "0")}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
 }

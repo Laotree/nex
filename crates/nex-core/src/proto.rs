@@ -340,6 +340,9 @@ pub enum PaneEvent {
     Clipboard { text: String },
     /// The program ended.
     Exited { code: i32 },
+    /// A shell command finished (OSC 133 D after OSC 133 B/C): its exit
+    /// code, when the shell gave one, and how long it ran.
+    CommandFinished { code: Option<i32>, millis: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -93,7 +93,8 @@ export type PaneEvent =
   | { type: "notify"; pane: number; title: string | null; body: string }
   | { type: "activity"; pane: number; activity: string; message: string | null }
   | { type: "clipboard"; pane: number; text: string }
-  | { type: "exited"; pane: number; code: number };
+  | { type: "exited"; pane: number; code: number }
+  | { type: "commandFinished"; pane: number; code: number | null; millis: number };
 
 export function layoutPanes(layout: Layout): number[] {
   if ("Pane" in layout) return [layout.Pane];

@@ -169,6 +169,21 @@ test("Settings ▸ General shows the update card, and its switches persist", asy
   settings.dispose();
 });
 
+test("Settings ▸ Notifications turns command notifications off and keeps sounds on", async () => {
+  const app = await start();
+  await app.press("id:toolbar-palette");
+  await app.type("id:palette-input", "settings");
+  await app.submit("id:palette-input");
+  const settings = app.window("settings");
+  await app.press("id:settings-nav-notifications");
+  await app.waitFor("id:page-notifications");
+  expect(app.shows("id:command-sound")).toBe(true);
+  await app.press("id:command-notifications");
+  await app.waitUntil(() => JSON.parse(app.storage()["nex.settings.v1"] ?? "{}").commandNotifications === false);
+  expect(JSON.parse(app.storage()["nex.settings.v1"] ?? "{}").playSounds).toBe(true);
+  settings.dispose();
+});
+
 test("Interface style switches between Glass and Classic", async () => {
   const app = await start();
   await app.press("id:toolbar-palette");

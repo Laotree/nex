@@ -179,6 +179,8 @@ struct Pane {
     sizes: HashMap<ClientId, (u16, u16)>,
     command: Vec<String>,
     start_cwd: String,
+    /// When the running shell command started (OSC 133 B/C).
+    command_started: Option<Instant>,
 }
 
 struct Session {
@@ -362,6 +364,7 @@ impl State {
                 sizes: HashMap::new(),
                 command,
                 start_cwd: cwd,
+                command_started: None,
             },
         );
 
@@ -1039,12 +1042,9 @@ fn process_output(
             other => rest.push(other),
         }
     }
-    let activity: Vec<(Activity, Option<String>)> = oscs
+    let marks: Vec<Osc> = oscs
         .drain(..)
-        .filter_map(|o| match o {
-            Osc::Activity { activity, message } => Some((activity, message)),
-            _ => None,
-        })
+        .filter(|o| matches!(o, Osc::Activity { .. } | Osc::CommandStart | Osc::CommandEnd(_)))
         .collect();
 
     let Some(state) = weak.upgrade() else { return };
@@ -1088,11 +1088,24 @@ fn process_output(
             }
         }
     }
-    for (activity, message) in activity {
-        p.info.activity = activity;
-        p.info.activity_message = message.clone();
-        st.dirty = true;
-        broadcast.push(PaneEvent::Activity { activity, message });
+    for mark in marks {
+        match mark {
+            Osc::Activity { activity, message } => {
+                p.info.activity = activity;
+                p.info.activity_message = message.clone();
+                st.dirty = true;
+                broadcast.push(PaneEvent::Activity { activity, message });
+            }
+            // B ends the prompt: what the person typed runs from here.
+            Osc::CommandStart => p.command_started = Some(Instant::now()),
+            Osc::CommandEnd(code) => {
+                if let Some(started) = p.command_started.take() {
+                    let millis = started.elapsed().as_millis() as u64;
+                    broadcast.push(PaneEvent::CommandFinished { code, millis });
+                }
+            }
+            _ => {}
+        }
     }
     for event in broadcast {
         st.broadcast(&encode(&ServerMsg::Event { pane, event }));

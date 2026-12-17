@@ -1,8 +1,9 @@
 // Settings ▸ Notifications, and the Working / Blocked / Error / Done pages.
 
 import { View } from "nsh";
-import { setSetting, setStatusSetting, settings, type StatusKind, type ToastPosition } from "../state/settings";
-import { Card, DisclosureRow, Icon, Row, Section, Switch, type IconName } from "../ui";
+import { setSetting, setStatusSetting, settings, type Sound, type StatusKind, type ToastPosition } from "../state/settings";
+import { playSound, SOUND_OPTIONS } from "../state/sounds";
+import { Card, DisclosureRow, Icon, IconButton, PopupSelect, Row, Section, Slider, Stepper, Switch, type IconName } from "../ui";
 import { goTo } from "./SettingsWindow";
 
 const STATUS: Record<StatusKind, { title: string; icon: IconName; tone: "status-working" | "status-blocked" | "status-error" | "status-done"; about: string }> = {
@@ -17,6 +18,16 @@ function StatusIcon(props: { kind: StatusKind }) {
   return (
     <View class={`w-6 h-6 rounded-full items-center justify-center ${bg[props.kind]}`}>
       <Icon name={STATUS[props.kind].icon} size={13} tone="selection-row-foreground" />
+    </View>
+  );
+}
+
+/** A sound menu with a button that plays the chosen one. */
+function SoundPicker(props: { label: string; value: Sound; onChange: (v: Sound) => void; disabled?: boolean; testID?: string }) {
+  return (
+    <View class="flex-row items-center gap-1.5">
+      <PopupSelect label={props.label} value={props.value} options={SOUND_OPTIONS} disabled={props.disabled} onChange={props.onChange} testID={props.testID} />
+      <IconButton icon="play" label={`Play ${props.label.toLowerCase()}`} disabled={props.disabled} onPress={() => playSound(props.value, true)} />
     </View>
   );
 }
@@ -51,7 +62,7 @@ function PositionPicker() {
 function summary(kind: StatusKind): string {
   const s = settings().status[kind];
   if (!s.enabled) return "Off";
-  return [s.showInTabs && "Tabs", s.systemNotification && "Notifications"].filter(Boolean).join(", ") || "On";
+  return [s.showInTabs && "Tabs", s.systemNotification && "Notifications", s.playSound && settings().playSounds && "Sound"].filter(Boolean).join(", ") || "On";
 }
 
 export function NotificationsPage() {
@@ -65,6 +76,37 @@ export function NotificationsPage() {
       <Section title="In-App Notifications">
         <Card>
           <Row first label="Notification position" description={where()} control={<PositionPicker />} />
+        </Card>
+      </Section>
+      <Section title="Sounds">
+        <Card>
+          <Row first label="Play sounds" control={<Switch label="Play sounds" checked={s().playSounds} onChange={(v) => setSetting("playSounds", v)} />} />
+          <Row
+            label="Volume"
+            disabled={!s().playSounds}
+            control={<Slider label="Volume" min={0} max={1} step={0.05} width={160} value={s().soundVolume} onChange={(v) => setSetting("soundVolume", v)} />}
+          />
+        </Card>
+      </Section>
+      <Section title="Commands" subtitle="When a long command finishes in a pane you are not looking at">
+        <Card>
+          <Row
+            first
+            label="Notify when a command finishes"
+            description="Needs a shell that marks commands (OSC 133), such as fish."
+            control={<Switch label="Notify when a command finishes" checked={s().commandNotifications} onChange={(v) => setSetting("commandNotifications", v)} testID="command-notifications" />}
+          />
+          <Row
+            label="Only if it ran at least"
+            disabled={!s().commandNotifications}
+            control={<Stepper label="Minimum duration" unit="s" min={1} max={3600} width={72} value={s().commandMinSeconds} onChange={(v) => setSetting("commandMinSeconds", v)} />}
+          />
+          <Row
+            label="Sound"
+            description="A failed command plays Error."
+            disabled={!s().commandNotifications || !s().playSounds}
+            control={<SoundPicker label="Command sound" value={s().commandSound} disabled={!s().commandNotifications || !s().playSounds} onChange={(v) => setSetting("commandSound", v)} testID="command-sound" />}
+          />
         </Card>
       </Section>
       <Section title="Program Activity" subtitle="How status from processes and agents is handled">
@@ -120,6 +162,16 @@ export function StatusPage(props: { kind: StatusKind }) {
             disabled={!st().enabled}
             label="Show system notifications"
             control={<Switch label="Show system notifications" disabled={!st().enabled} checked={st().systemNotification} onChange={(v) => setStatusSetting(props.kind, "systemNotification", v)} />}
+          />
+          <Row
+            disabled={!st().enabled || !settings().playSounds}
+            label="Play sound"
+            control={<Switch label="Play sound" disabled={!st().enabled || !settings().playSounds} checked={st().playSound} onChange={(v) => setStatusSetting(props.kind, "playSound", v)} />}
+          />
+          <Row
+            disabled={!st().enabled || !st().playSound || !settings().playSounds}
+            label="Sound"
+            control={<SoundPicker label="Sound" value={st().sound} disabled={!st().enabled || !st().playSound || !settings().playSounds} onChange={(v) => setStatusSetting(props.kind, "sound", v)} />}
           />
         </Card>
       </Section>
