@@ -6,10 +6,13 @@ use crate::server::{ServerConfig, start};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
+/// Runs `script` in a shell. Scripts use `;` and `sleep`, which cmd.exe does
+/// not understand, so Windows runs them in PowerShell (`sleep` is its alias for
+/// `Start-Sleep`).
 fn shell_command(script: &str) -> Vec<String> {
     #[cfg(windows)]
     {
-        vec!["cmd.exe".into(), "/C".into(), script.into()]
+        vec!["powershell.exe".into(), "-NoLogo".into(), "-NoProfile".into(), "-Command".into(), script.into()]
     }
     #[cfg(not(windows))]
     {
