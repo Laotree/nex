@@ -367,7 +367,16 @@ fn decode_text(value: &str, max_encoded: usize, max_decoded: usize) -> Option<St
     if text.chars().any(char::is_control) {
         return None;
     }
-    Some(text)
+    Some(text.chars().filter(|c| !is_invisible_format(*c)).collect())
+}
+
+/// Invisible formatting characters are removed so a program's text cannot
+/// reorder or hide what the UI shows outside the terminal grid.
+fn is_invisible_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}'
+    )
 }
 
 fn decode_base64(input: &[u8]) -> Option<Vec<u8>> {
@@ -638,6 +647,14 @@ mod tests {
                 message: Some("Done".into()),
             })]
         );
+    }
+
+    #[test]
+    fn invisible_formatting_is_stripped() {
+        // base64 of "\u{202E}ok\u{202C}" (RLO ok PDF).
+        let out = scan_all(&[b"\x1b]7501;state=working:msg=4oCub2vigKw=\x07"]);
+        let Osc::ProgramStatus(report) = &out[0] else { panic!() };
+        assert_eq!(report.message.as_deref(), Some("ok"));
     }
 
     #[test]
