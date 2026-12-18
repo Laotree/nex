@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Program status reports use Rex's Program Status Protocol (OSC 7501): a program's root and child records (for example sub-agents and background commands) set the pane's activity, its latest brief shows in the Activity popover, and programs that ask whether the terminal supports the protocol get a reply.
+
 - Green Graphite is the app's icon unless you chose another: the green screen in a graphite case.
 - The macOS icon is as large as the other apps' in the Dock and Finder again, in all fifteen colorways: the new icons had their margin applied twice. `scripts/render-macos-icons.ts` renders them at Apple's 824 of 1024.
 - On macOS, Nex asks at launch for Full Disk Access when it lacks it, and opens its page in System Settings. Without it, macOS keeps asking whether Nex may access data from other apps whenever a program in a terminal reads their files. When Nex has the access but its session server was started before it did, Nex offers to restart the server instead. Don't Ask Again turns the question off.

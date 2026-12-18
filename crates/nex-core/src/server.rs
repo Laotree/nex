@@ -28,6 +28,7 @@ use crate::emu::{EmuEvent, Emulator, TextFormat};
 use crate::layout;
 use crate::osc::{Osc, OscScanner};
 use crate::paths::{self, Endpoint};
+use crate::status::StatusStore;
 use crate::proto::*;
 
 pub const VERSION: &str = match option_env!("NEX_VERSION") {
@@ -222,6 +223,8 @@ struct Pane {
     start_cwd: String,
     /// When the running shell command started (OSC 133 B/C).
     command_started: Option<Instant>,
+    /// The records OSC 7501 reports leave, and the brief they derive.
+    status: StatusStore,
 }
 
 struct Session {
@@ -430,6 +433,7 @@ impl State {
                 start_program: program,
                 start_cwd: cwd,
                 command_started: None,
+                status: StatusStore::new(),
             },
         );
 
@@ -823,8 +827,10 @@ impl State {
                 if p.info.bell || p.info.activity == Activity::Done || p.info.activity == Activity::Error {
                     p.info.bell = false;
                     if matches!(p.info.activity, Activity::Done) {
-                        p.info.activity = Activity::Idle;
-                        p.info.activity_message = None;
+                        p.status.drop_done();
+                        let (activity, message) = p.status.summary();
+                        p.info.activity = activity;
+                        p.info.activity_message = message;
                     }
                     self.touch();
                 }
@@ -1115,7 +1121,16 @@ fn process_output(
     }
     let marks: Vec<Osc> = oscs
         .drain(..)
-        .filter(|o| matches!(o, Osc::Activity { .. } | Osc::CommandStart | Osc::CommandEnd(_)))
+        .filter(|o| {
+            matches!(
+                o,
+                Osc::ProgramStatus(_)
+                    | Osc::ProgramStatusQuery { .. }
+                    | Osc::PromptStart
+                    | Osc::CommandStart
+                    | Osc::CommandEnd(_)
+            )
+        })
         .collect();
 
     let Some(state) = weak.upgrade() else { return };
@@ -1161,11 +1176,20 @@ fn process_output(
     }
     for mark in marks {
         match mark {
-            Osc::Activity { activity, message } => {
-                p.info.activity = activity;
-                p.info.activity_message = message.clone();
-                st.dirty = true;
-                broadcast.push(PaneEvent::Activity { activity, message });
+            Osc::ProgramStatusQuery { bel } => {
+                let _ = input.send(crate::osc::program_status_query_reply(bel));
+            }
+            Osc::ProgramStatus(report) => {
+                p.status.apply(report);
+                if sync_activity(p, &mut broadcast) {
+                    st.dirty = true;
+                }
+            }
+            Osc::PromptStart => {
+                p.status.drop_working_and_blocked();
+                if sync_activity(p, &mut broadcast) {
+                    st.dirty = true;
+                }
             }
             // B ends the prompt: what the person typed runs from here.
             Osc::CommandStart => {
@@ -1199,6 +1223,19 @@ fn process_output(
     for event in broadcast {
         st.broadcast(&encode(&ServerMsg::Event { pane, event }));
     }
+}
+
+/// Copies the record summary to the pane and reports a change. Returns
+/// whether the summary changed.
+fn sync_activity(p: &mut Pane, broadcast: &mut Vec<PaneEvent>) -> bool {
+    let (activity, message) = p.status.summary();
+    if p.info.activity == activity && p.info.activity_message == message {
+        return false;
+    }
+    p.info.activity = activity;
+    p.info.activity_message = message.clone();
+    broadcast.push(PaneEvent::Activity { activity, message });
+    true
 }
 
 fn pane_exited(state: &Arc<Mutex<State>>, pane: PaneId, code: i32) {

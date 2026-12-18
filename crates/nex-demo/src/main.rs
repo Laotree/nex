@@ -1,7 +1,8 @@
 //! Nex's demo mode: scripted terminal scenes for recording, each a pane's
 //! program (`nex-demo <scene>`). They look like real work, say nothing
 //! about the machine they run on, and report what they do with Nex's
-//! activity escape (OSC 7501), so the tabs show working, blocked and done.
+//! Program Status Protocol sequence (OSC 7501), so the tabs show working,
+//! blocked and done.
 //!
 //! The demo's project is NSH itself (https://nsh.dev), and its example app,
 //! Gallery. Scenes: `agent` (a coding agent working on it), `agent --ask` (one that stops for
@@ -67,9 +68,24 @@ fn ms(n: u64) {
     sleep(Duration::from_millis(n));
 }
 
-/// Tells Nex what this pane is doing: `working`, `blocked`, `done`, `idle`.
+/// Tells Nex what this pane is doing with Rex's Program Status Protocol:
+/// `working`, `blocked`, `done`, or `idle`.
 fn activity(kind: &str, message: &str) {
-    out(&format!("\x1b]7501;{kind};{message}\x07"));
+    out(&format!("\x1b]7501;state={kind}:app=nex-demo:msg={}\x07", base64(message.as_bytes())));
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
 }
 
 /// The pane's title.

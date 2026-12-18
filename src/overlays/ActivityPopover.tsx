@@ -87,7 +87,7 @@ export function ActivityPopover() {
               </Each>
             )}
             <View class="mt-1.5">
-              <PanelSearch placeholder="Filter" icon="filter" capsule alt autoFocus={false} value={filter()} onChange={(v) => filter.set(v)} />
+              <PanelSearch testID="activity-filter" placeholder="Filter" icon="filter" capsule alt autoFocus={false} value={filter()} onChange={(v) => filter.set(v)} />
             </View>
           </View>
         </PanelFrame>

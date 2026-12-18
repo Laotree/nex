@@ -232,3 +232,44 @@ fn a_marked_command_reports_its_code_and_how_long_it_ran() {
     assert!((250..5000).contains(&millis), "{millis}");
     h.shutdown();
 }
+
+#[cfg(unix)]
+#[test]
+fn program_status_reports_set_activity_and_brief() {
+    let h = start(ServerConfig {
+        publish_endpoint: false,
+        initial_session: false,
+        token: Some("t".into()),
+        ..ServerConfig::default()
+    })
+    .unwrap();
+    let (a, rx) = connect(&h);
+    let script = concat!(
+        r"printf '\033]7501;state=working:app=deploy:msg=RGVwbG95aW5nIHYyLjQuMQ==\007'; sleep 0.8; ",
+        r"printf '\033]7501;state=working:id=us-east:title=VVMgRWFzdA==:msg=UHVzaGluZyBpbWFnZQ==\007'; sleep 0.8; ",
+        r"printf '\033]7501;state=clear:id=us-east\007'; sleep 0.8; ",
+        r"printf '\033]133;A\007'; sleep 5"
+    );
+    let cmd = vec!["/bin/sh".to_owned(), "-c".to_owned(), script.to_owned()];
+    let id = a.request(Request::CreateSession { name: None, cwd: None, command: Some(cmd) });
+    let Reply::Session(_, _, pane) = reply(&rx, id) else { panic!() };
+    let activity = |rx: &Receiver<ServerMsg>, want: Activity, want_msg: Option<&str>, what: &str| {
+        wait_for(rx, what, |m| match m {
+            ServerMsg::Model(model) => model
+                .panes
+                .iter()
+                .find(|p| p.id == pane)
+                .filter(|p| p.activity == want && p.activity_message.as_deref() == want_msg)
+                .map(|_| ()),
+            _ => None,
+        });
+    };
+    // Root record, then a child record whose title and message are newer.
+    activity(&rx, Activity::Working, Some("Deploying v2.4.1"), "root brief");
+    activity(&rx, Activity::Working, Some("Pushing image"), "child brief");
+    // Clearing the child falls back to the root brief; a shell prompt drops
+    // the working record.
+    activity(&rx, Activity::Working, Some("Deploying v2.4.1"), "root brief after clear");
+    activity(&rx, Activity::Idle, None, "idle after prompt");
+    h.shutdown();
+}
