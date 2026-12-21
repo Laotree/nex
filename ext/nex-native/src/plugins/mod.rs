@@ -850,7 +850,8 @@ mod catalog_tests {
                       local ls = rex.exec({ "/opt/homebrew/bin/rex", "--autostart", "false", "ls", "--json" })
                       local w = rex.exec({ "rex", "--autostart=false", "window", "new", "-s", "3", "Fix it", "--cwd", "/src", "--json", "--", "sh", "-c", "claude --resume x" })
                       -- The rest go to Nex's rex command (none here), not to the Rex named.
-                      local bad, why = rex.exec({ "/no/such/dir/rex", "block", "close" })
+                      -- No rex on PATH, and no pane to close: the test must not reach the host's rex.
+                      local bad, why = rex.exec({ "/no/such/dir/rex", "block", "close" }, { env = { PATH = "/nonexistent", REX_BLOCK = false } })
                       result = { rex.json.decode(ls.stdout).sessions[1].label, rex.json.decode(w.stdout).window_id, bad == nil, tostring(why) }
                     end }"#)
             .exec()
