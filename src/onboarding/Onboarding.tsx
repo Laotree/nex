@@ -33,6 +33,7 @@ import {
   TileCaption,
   type HeroTone,
   type IconName,
+  WheelScroll,
 } from "../ui";
 
 type Step = "welcome" | "appearance" | "keyboard" | "finish";
@@ -152,15 +153,13 @@ function Appearance(props: { back: () => void; next: () => void }) {
           <CardRule vertical />
           <View class="flex-1 gap-2 overflow-hidden">
             <TileCaption text="Built-in themes" />
-            <Scroll horizontal testID="onboarding-themes">
-              <View class="flex-row gap-2">
-                {others().map((t) => (
-                  <Tile width={112} height={62} selected={current() === t.id} label={t.name} onPress={() => setSetting(themeKey(), t.id)}>
-                    <ThemeArt theme={t} />
-                  </Tile>
-                ))}
-              </View>
-            </Scroll>
+            <WheelScroll testID="onboarding-themes" contentClass="gap-2">
+              {others().map((t) => (
+                <Tile width={112} height={62} selected={current() === t.id} label={t.name} onPress={() => setSetting(themeKey(), t.id)}>
+                  <ThemeArt theme={t} />
+                </Tile>
+              ))}
+            </WheelScroll>
           </View>
         </View>
       </StepCard>

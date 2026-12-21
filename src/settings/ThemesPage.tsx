@@ -5,7 +5,7 @@
 // the theme editor, a right click on a tile edits, duplicates or deletes
 // it, and "Import Theme" reads a Ghostty or iTerm theme file.
 
-import { Picker, Scroll, Text, View } from "nsh";
+import { Picker, Text, View } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { Menu } from "nsh/desktop";
 import { appearance, omarchyTheme } from "../state/appearance";
@@ -14,7 +14,7 @@ import { setSetting, settings } from "../state/settings";
 import { builtInThemes, type TerminalTheme } from "../state/themes";
 import { parseThemesFromFile, ThemeImportError } from "../state/themeImport";
 import { showToast } from "../state/toasts";
-import { Button, Card, CardRule, Row, Section, SectionHeader, ThemeArt, Tile, TileCaption } from "../ui";
+import { Button, Card, CardRule, Row, Section, SectionHeader, ThemeArt, Tile, TileCaption, WheelScroll } from "../ui";
 import { ThemeEditor } from "./ThemeEditor";
 
 const DEFAULT_ID = { light: "merino-light", dark: "merino-dark" } as const;
@@ -84,25 +84,23 @@ function ThemeRow(props: { mode: "light" | "dark" }) {
   const custom = () => of(savedThemes());
   const builtIns = () => of(builtInThemes).filter((t) => t.id !== DEFAULT_ID[props.mode]);
   return (
-    <Scroll horizontal class="pt-2.5 pb-2" testID={`theme-row-${props.mode}`}>
-      <View class="flex-row gap-2.5">
-        {omarchyTheme() ? (
-          <>
-            <TileGroup caption="System" themes={[omarchyTheme()!]} mode={props.mode} />
-            <CardRule vertical />
-          </>
-        ) : null}
-        <TileGroup caption="Default" themes={defaults()} mode={props.mode} />
-        <CardRule vertical />
-        {custom().length > 0 ? (
-          <>
-            <TileGroup caption="Custom" themes={custom()} mode={props.mode} />
-            <CardRule vertical />
-          </>
-        ) : null}
-        <TileGroup caption="Built-in" themes={builtIns()} mode={props.mode} />
-      </View>
-    </Scroll>
+    <WheelScroll class="pt-2.5 pb-2" contentClass="gap-2.5" testID={`theme-row-${props.mode}`}>
+      {omarchyTheme() ? (
+        <>
+          <TileGroup caption="System" themes={[omarchyTheme()!]} mode={props.mode} />
+          <CardRule vertical />
+        </>
+      ) : null}
+      <TileGroup caption="Default" themes={defaults()} mode={props.mode} />
+      <CardRule vertical />
+      {custom().length > 0 ? (
+        <>
+          <TileGroup caption="Custom" themes={custom()} mode={props.mode} />
+          <CardRule vertical />
+        </>
+      ) : null}
+      <TileGroup caption="Built-in" themes={builtIns()} mode={props.mode} />
+    </WheelScroll>
   );
 }
 

@@ -38,3 +38,4 @@ export { glassOn, glassAlpha, translucent, glassControl, glassGround, glassBackd
 export { AppMark, type AppMarkBadge } from "./app-mark";
 export { TERMINAL_FONT, terminalFamilies } from "./fonts";
 export { WindowControls } from "./window-controls";
+export { WheelScroll } from "./scroll";
